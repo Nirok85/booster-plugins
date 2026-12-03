@@ -1,7 +1,6 @@
 # Node / bun
 node_modules/
 **/node_modules/
-bun.lock
 bun.lockb
 .bun/
 

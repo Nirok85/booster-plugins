@@ -79,6 +79,22 @@ function readWebpAsDataUriDefine(p: string): string {
   return JSON.stringify(`data:image/webp;base64,${bytes.toString('base64')}`);
 }
 
+function buildInCleanSubprocess(opts: BuildSveltePopupOptions): string {
+  const payload = JSON.stringify(opts);
+  const proc = Bun.spawnSync({
+    cmd: [process.execPath, 'run', import.meta.path, '--json'],
+    stdin: Buffer.from(payload, 'utf8'),
+    stdout: 'pipe',
+    stderr: 'pipe',
+    env: { ...process.env },
+  });
+  if (proc.exitCode !== 0) {
+    const errText = Buffer.from(proc.stderr).toString('utf8').trim() || `exit ${proc.exitCode}`;
+    throw new Error(`Svelte clean-worker build failed:\n${errText}`);
+  }
+  return Buffer.from(proc.stdout).toString('utf8');
+}
+
 export async function buildSveltePopup(opts: BuildSveltePopupOptions): Promise<string> {
   const tmp = mkdtempSync(join(tmpdir(), 'booster-popup-build-'));
   try {
@@ -135,22 +151,44 @@ export async function buildSveltePopup(opts: BuildSveltePopupOptions): Promise<s
       // (no top-level side-effects), so using it directly as entrypoint
       // would compile but never instantiate the component.
       const mainTs = resolve(dirname(opts.entryFile), 'main.ts');
-      const result = await build({
-        entrypoints: [mainTs],
-        outdir: tmp,
-        format: 'iife',          // single immediate-invoke function, all imports inlined
-        target: 'browser',
-        minify: opts.isProd,
-        sourcemap: 'none',
-        define: iconDefs,
-        plugins: [SveltePlugin({
-          development: !opts.isProd,
-          preprocess: sveltePreprocess({ postcss: true }),
-        })],
-      });
+      const isWorkerBuildContamination = (text: string): boolean =>
+        text.includes('Unexpected reading file');
+
+      let result: Awaited<ReturnType<typeof build>>;
+      try {
+        result = await build({
+          entrypoints: [mainTs],
+          outdir: tmp,
+          format: 'iife',          // single immediate-invoke function, all imports inlined
+          target: 'browser',
+          minify: opts.isProd,
+          sourcemap: 'none',
+          define: iconDefs,
+          plugins: [SveltePlugin({
+            development: !opts.isProd,
+            preprocess: sveltePreprocess({ postcss: true }),
+          })],
+        });
+      } catch (err) {
+        const agg = err as { message?: string; errors?: Array<{ message?: string }> };
+        const detail = [
+          agg?.message ?? String(err),
+          ...(Array.isArray(agg?.errors) ? agg.errors.map((e) => e?.message ?? String(e)) : []),
+        ].join('\n');
+        // Bun 1.3.14 throws/rejects with AggregateError ("Unexpected reading file")
+        // when Bun.build() runs inside a `bun test` worker after `.svelte` runtime
+        // imports. Retry the exact same build in a clean `bun run` worker.
+        if (!process.argv.includes('--json') && isWorkerBuildContamination(detail)) {
+          return buildInCleanSubprocess(opts);
+        }
+        throw err;
+      }
       if (!result.success) {
         // Bun's BuildLog has .message — use it (String(l) gives '[object Object]').
         const errors = result.logs.map((l: { message?: string }) => l.message ?? String(l)).join('\n');
+        if (!process.argv.includes('--json') && isWorkerBuildContamination(errors)) {
+          return buildInCleanSubprocess(opts);
+        }
         throw new Error(`Svelte build failed:\n${errors}`);
       }
 
@@ -228,4 +266,11 @@ ${jsBundle}
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+if (import.meta.main && process.argv.includes('--json')) {
+  const input = readFileSync(0, 'utf8');
+  const opts = JSON.parse(input) as BuildSveltePopupOptions;
+  const html = await buildSveltePopup(opts);
+  process.stdout.write(html);
 }

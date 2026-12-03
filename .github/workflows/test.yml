@@ -38,7 +38,7 @@ jobs:
 
       - name: Install dependencies (booster-framework)
         working-directory: booster-framework
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Generate strings (booster-framework)
         working-directory: booster-framework
@@ -50,7 +50,7 @@ jobs:
 
       - name: Install dependencies (booster-plugins)
         working-directory: booster-plugins
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Generate strings (workspace-wide)
         working-directory: booster-plugins
