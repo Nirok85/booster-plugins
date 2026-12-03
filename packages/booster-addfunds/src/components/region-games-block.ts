@@ -2,7 +2,7 @@
 // #booster-region-games. A CSS-var-driven seamless marquee: the track holds K
 // copies of the item set (K >= 2) so the CSS keyframe animation can translate
 // exactly one set-width and loop without a visible seam.
-import type { Item } from '../lib/catalogue-api';
+import { sanitizeCatalogueItems, type Item } from '../lib/catalogue-api';
 import { LL } from '../i18n';
 import { SB_LOGO_TWOTONE_SVG } from '../lib/icons';
 import SB_REGION_GAMES_CSS_RAW from './region-games-block.css' with { type: 'text' };
@@ -48,11 +48,13 @@ export function buildRegionGamesBlock(items: Item[], opts: RegionGamesBlockOptio
   header.appendChild(logo);
   root.appendChild(header);
 
+  // Validate URLs and bound collection length before rendering into the Store DOM.
+  const safeItems = sanitizeCatalogueItems(items);
   // Guard the empty case: setWidth would be 0 and setCount ceil(x/0) = Infinity,
   // freezing the store thread in the copy loop below. Unreachable today (callers
   // only pass non-empty item sets) but the failure mode is a hang, not a
   // misrender, so keep the guard.
-  if (items.length === 0) return root;
+  if (safeItems.length === 0) return root;
 
   const viewport = document.createElement('div');
   viewport.className = 'rg-viewport';
@@ -60,10 +62,10 @@ export function buildRegionGamesBlock(items: Item[], opts: RegionGamesBlockOptio
   const track = document.createElement('div');
   track.className = 'rg-track';
 
-  const setWidth = items.length * (CARD_WIDTH + CARD_GAP);
+  const setWidth = safeItems.length * (CARD_WIDTH + CARD_GAP);
   const setCount = Math.max(2, Math.ceil((VIEWPORT_EST + setWidth) / setWidth));
   for (let i = 0; i < setCount; i++) {
-    for (const item of items) track.appendChild(buildCard(item));
+    for (const item of safeItems) track.appendChild(buildCard(item));
   }
   track.style.setProperty('--rg-shift', `${setWidth}px`);
   track.style.animationDuration = `${setWidth / SPEED_PX_S}s`;
@@ -84,6 +86,7 @@ function buildCard(item: Item): HTMLAnchorElement {
   const card = document.createElement('a');
   card.className = 'rg-card';
   card.href = item.link;
+  card.rel = 'noopener noreferrer';
   card.addEventListener('click', (e) => { e.stopPropagation(); });
 
   const img = document.createElement('img');

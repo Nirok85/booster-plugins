@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
+import { test, expect, beforeEach, afterEach } from 'bun:test';
 import { Window } from 'happy-dom';
 import { readBlockSubid, readBlockBundleId, matchItemsToBlocks, isPurchasableBlock } from '../src/lib/edition-match';
 import type { KeyItem } from '../src/lib/keys-api';

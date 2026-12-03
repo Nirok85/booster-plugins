@@ -46,10 +46,10 @@ test('readCache returns [] when localStorage empty', () => {
 
 test('readCache parses valid JSON array of PaymentMethod', () => {
   localStorage.setItem('sb:paymentMethods', JSON.stringify([
-    { type: 'paypalych-sbp', name: 'СБП', imageUrl: 'http://x/sbp.svg' },
+    { type: 'paypalych-sbp', name: 'СБП', imageUrl: 'https://cdn.steambalance.cc/sbp.svg' },
   ]));
   expect(readCache()).toEqual([
-    { type: 'paypalych-sbp', name: 'СБП', imageUrl: 'http://x/sbp.svg' },
+    { type: 'paypalych-sbp', name: 'СБП', imageUrl: 'https://cdn.steambalance.cc/sbp.svg' },
   ]);
 });
 
@@ -65,14 +65,14 @@ test('readCache returns [] for non-array root', () => {
 
 test('readCache filters items missing required fields', () => {
   localStorage.setItem('sb:paymentMethods', JSON.stringify([
-    { type: 'a', name: 'A', imageUrl: 'http://x/a.svg' },     // valid
+    { type: 'a', name: 'A', imageUrl: 'https://cdn.steambalance.cc/a.svg' },     // valid
     { type: 'b' },                                            // missing name/url
-    { name: 'C', imageUrl: 'http://x/c.svg' },                // missing type
-    { type: '', name: 'D', imageUrl: 'http://x/d.svg' },      // empty type
+    { name: 'C', imageUrl: 'https://cdn.steambalance.cc/c.svg' },                // missing type
+    { type: '', name: 'D', imageUrl: 'https://cdn.steambalance.cc/d.svg' },      // empty type
     null,                                                     // null
     'string',                                                 // not object
   ]));
-  expect(readCache()).toEqual([{ type: 'a', name: 'A', imageUrl: 'http://x/a.svg' }]);
+  expect(readCache()).toEqual([{ type: 'a', name: 'A', imageUrl: 'https://cdn.steambalance.cc/a.svg' }]);
 });
 
 test('fetchPaymentMethods success path writes cache and returns array', async () => {
@@ -104,15 +104,18 @@ test('buildImageUrl prefixes filename with paymentImagesBase from sb.manifest', 
   expect(buildImageUrl('sbp.svg')).toBe(`${URLS.paymentImagesBase}/sbp.svg`);
 });
 
-test('buildImageUrl passes through absolute URL unchanged', () => {
-  expect(buildImageUrl('https://cdn.example/sbp.svg')).toBe('https://cdn.example/sbp.svg');
-  expect(buildImageUrl('http://cdn.example/sbp.svg')).toBe('http://cdn.example/sbp.svg');
-  expect(buildImageUrl('//cdn.example/sbp.svg')).toBe('//cdn.example/sbp.svg');
+test('buildImageUrl passes through trusted HTTPS URL and rejects insecure/untrusted inputs', () => {
+  expect(buildImageUrl('https://cdn.steambalance.cc/sbp.svg')).toBe('https://cdn.steambalance.cc/sbp.svg');
+  expect(buildImageUrl(`${URLS.paymentImagesBase}/sbp.svg`)).toBe(`${URLS.paymentImagesBase}/sbp.svg`);
+  expect(buildImageUrl('http://cdn.steambalance.cc/sbp.svg')).toBeNull();
+  expect(buildImageUrl('//cdn.steambalance.cc/sbp.svg')).toBeNull();
+  expect(buildImageUrl('https://evil.example/sbp.svg')).toBeNull();
+  expect(buildImageUrl('../secret.svg')).toBeNull();
 });
 
 test('fetchPaymentMethods 5xx returns null and leaves cache untouched', async () => {
   localStorage.setItem('sb:paymentMethods', JSON.stringify([
-    { type: 'pre', name: 'Pre', imageUrl: 'http://x/p.svg' },
+    { type: 'pre', name: 'Pre', imageUrl: 'https://cdn.steambalance.cc/p.svg' },
   ]));
   (globalThis as any).fetch = mock(async () => new Response('boom', { status: 500 }));
 
@@ -178,17 +181,47 @@ test('fetchPaymentMethods returns methods even if localStorage.setItem throws', 
   }
 });
 
-test('buildImageUrl treats javascript: as relative (prefixes CDN path)', () => {
-  // The /^https?:\/\//i regex deliberately rejects javascript: so a
-  // hostile manifest cannot inject an active URL via the image field.
-  // The resulting URL becomes a harmless 404 against the CDN path.
-  const out = buildImageUrl('javascript:alert(1)');
-  expect(out.startsWith(`${URLS.paymentImagesBase}/`)).toBe(true);
+test('buildImageUrl rejects javascript: URLs', () => {
+  expect(buildImageUrl('javascript:alert(1)')).toBeNull();
 });
 
-test('buildImageUrl treats data: as relative (prefixes CDN path)', () => {
-  // Same defensive policy as javascript: — only http/https/protocol-
-  // relative pass through.
-  const out = buildImageUrl('data:image/svg+xml,<svg/>');
-  expect(out.startsWith(`${URLS.paymentImagesBase}/`)).toBe(true);
+test('buildImageUrl rejects data: URLs', () => {
+  expect(buildImageUrl('data:image/svg+xml,<svg/>')).toBeNull();
+});
+
+test('readCache and fetchPaymentMethods enforce https allowlist, field lengths, and 50-item cap', async () => {
+  const over = Array.from({ length: 65 }, (_, i) => ({
+    type: `m-${i}`,
+    name: `Method ${i}`,
+    imageUrl: 'https://cdn.steambalance.cc/sbp.svg',
+  }));
+  localStorage.setItem('sb:paymentMethods', JSON.stringify([
+    { type: 'http-bad', name: 'Http', imageUrl: 'http://cdn.steambalance.cc/sbp.svg' },
+    { type: 'evil-host', name: 'Evil', imageUrl: 'https://evil.example/sbp.svg' },
+    { type: 'x'.repeat(65), name: 'LongType', imageUrl: 'https://cdn.steambalance.cc/sbp.svg' },
+    { type: 'long-name', name: 'n'.repeat(129), imageUrl: 'https://cdn.steambalance.cc/sbp.svg' },
+    { type: 'long-badge', name: 'B', imageUrl: 'https://cdn.steambalance.cc/sbp.svg', badge: 'b'.repeat(65) },
+    ...over,
+  ]));
+  const cached = readCache();
+  expect(cached).toHaveLength(50);
+  expect(cached[0]?.type).toBe('m-0');
+
+  (globalThis as any).fetch = mock(async () => new Response(JSON.stringify({
+    success: true,
+    data: [
+      { name: 'Evil', type: 'evil', image: 'https://evil.example/a.svg' },
+      { name: 'ProtoRel', type: 'pr', image: '//cdn.steambalance.cc/a.svg' },
+      { name: 'Traversal', type: 'trav', image: '../a.svg' },
+      ...Array.from({ length: 60 }, (_, i) => ({
+        name: `Pay ${i}`,
+        type: `p-${i}`,
+        image: 'sbp.svg',
+      })),
+    ],
+  }), { status: 200 }));
+
+  const fetched = await fetchPaymentMethods(SB_STUB);
+  expect(fetched).toHaveLength(50);
+  expect(fetched![0]?.type).toBe('p-0');
 });

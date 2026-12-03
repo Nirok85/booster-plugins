@@ -45,7 +45,7 @@ afterEach(() => {
 
 test('runCalc no-op when amount = 0 (with methodId set — actually exercises the amount-zero branch)', async () => {
   let fetchCalls = 0;
-  globalThis.fetch = (async () => { fetchCalls++; return new Response(''); }) as typeof fetch;
+  globalThis.fetch = (async () => { fetchCalls++; return new Response(''); }) as unknown as typeof fetch;
   // Set methodId so the methodId-empty branch doesn't short-circuit
   // first — this test must hit the amount<=0 branch specifically.
   ui.amount = 0;
@@ -70,7 +70,7 @@ test('runCalc: guard returns without fetch on empty balanceCalcApi', async () =>
   ui.amount = 100;
   ui.methodId = 'paypalych-sbp';
   let fetchCalls = 0;
-  globalThis.fetch = (async () => { fetchCalls++; return new Response(''); }) as typeof fetch;
+  globalThis.fetch = (async () => { fetchCalls++; return new Response(''); }) as unknown as typeof fetch;
   await _runCalcForTest();
   expect(fetchCalls).toBe(0);
   expect(ui.calc).toBeNull();
@@ -85,7 +85,7 @@ test('runCalc no-op when userLogin empty (guard mirrors submitPay)', async () =>
   ui.urls.balanceCalcApi = 'https://test.local/api/balance/calc';
   ui.userLogin = '';
   let fetchCalls = 0;
-  globalThis.fetch = (async () => { fetchCalls++; return new Response(''); }) as typeof fetch;
+  globalThis.fetch = (async () => { fetchCalls++; return new Response(''); }) as unknown as typeof fetch;
   await _runCalcForTest();
   expect(fetchCalls).toBe(0);
   expect(ui.calc).toBeNull();
@@ -104,7 +104,7 @@ test('runCalc: fetches exact balanceCalcApi URL from ui.urls', async () => {
       amount: 110, amountToBalance: 100, amountToBalanceUSD: 1, amountToBalanceKZT: 600,
       minAmount: 50, maxAmount: 15000,
     } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
 
   await _runCalcForTest();
   expect(seenUrl).toBe('https://test.example.com/api/balance/calc');
@@ -113,7 +113,7 @@ test('runCalc: fetches exact balanceCalcApi URL from ui.urls', async () => {
 test('runCalc populates ui.calc on successful response', async () => {
   ui.amount = 1000; ui.urls.balanceCalcApi = 'https://test.local/api/balance/calc'; ui.methodId = 'paypalych-sbp';
   const fakeResp = { success: true, data: { amount: 1100, amountToBalance: 1000, amountToBalanceUSD: 13, amountToBalanceKZT: 6234, minAmount: 50, maxAmount: 15000 } };
-  globalThis.fetch = (async () => new Response(JSON.stringify(fakeResp))) as typeof fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify(fakeResp))) as unknown as typeof fetch;
   await _runCalcForTest();
   expect(ui.calc?.amount).toBe(1100);
   expect(ui.calcLoading).toBe(false);
@@ -134,14 +134,14 @@ test('runCalc propagates data.notice from response body to ui.calc.notice', asyn
       notice: 'Минимальная сумма: 50 ₽',  // strings-allow-cyrillic
     },
   };
-  globalThis.fetch = (async () => new Response(JSON.stringify(fakeResp))) as typeof fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify(fakeResp))) as unknown as typeof fetch;
   await _runCalcForTest();
   expect(ui.calc?.notice).toBe('Минимальная сумма: 50 ₽');  // strings-allow-cyrillic
 });
 
 test('runCalc sets calcError on network failure', async () => {
   ui.amount = 1000; ui.urls.balanceCalcApi = 'https://test.local/api/balance/calc'; ui.methodId = 'paypalych-sbp';
-  globalThis.fetch = (async () => { throw new Error('boom'); }) as typeof fetch;
+  globalThis.fetch = (async () => { throw new Error('boom'); }) as unknown as typeof fetch;
   await _runCalcForTest();
   expect(ui.calcError).toBe('network');
 });
@@ -157,7 +157,7 @@ test('runCalc stale response is dropped (monotonic id)', async () => {
     callCount++;
     if (callCount === 1) return firstPromise;
     return new Response(JSON.stringify({ success:true, data:{ amount:222, amountToBalance:200, amountToBalanceUSD:2, amountToBalanceKZT:12, minAmount:50, maxAmount:15000 }}));
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
 
   // Fire two concurrent runCalc'и; первый отстаёт, второй завершается first.
   const p1 = _runCalcForTest();
@@ -184,7 +184,7 @@ test('runCalc sends booster headers + 3 version headers, no is_booster in body',
         minAmount: 100, maxAmount: 100000,
       },
     }), { status: 200 }));
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
 
   await _runCalcForTest();
 
@@ -212,7 +212,7 @@ test('scheduleCalc debounces 400ms', async () => {
   globalThis.fetch = (async () => {
     fetchCalls++;
     return new Response(JSON.stringify({ success:true, data:{ amount:0, amountToBalance:0, amountToBalanceUSD:0, amountToBalanceKZT:0, minAmount:50, maxAmount:15000 }}));
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
   scheduleCalc();
   expect(fetchCalls).toBe(0);  // не fired immediately
   await new Promise((r) => setTimeout(r, 800));
@@ -232,7 +232,7 @@ test('submitPay: fetches exact balanceAddApi URL from ui.urls', async () => {
     seenUrl = String(input);
     return new Response(JSON.stringify({ data: { redirectUrl: 'https://pay/x' } }),
       { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
 
   const r = await submitPay();
   expect(seenUrl).toBe('https://test.example.com/api/balance/add');
@@ -246,7 +246,7 @@ test('submitPay: returns null on empty balanceAddApi (new guard)', async () => {
   ui.urls.balanceAddApi = '';
   ui.userLogin = 'user';
   let fetchCalls = 0;
-  globalThis.fetch = (async () => { fetchCalls++; return new Response(''); }) as typeof fetch;
+  globalThis.fetch = (async () => { fetchCalls++; return new Response(''); }) as unknown as typeof fetch;
   const r = await submitPay();
   expect(fetchCalls).toBe(0);
   expect(r).toBeNull();
@@ -258,7 +258,7 @@ test('submitPay: returns null on empty userLogin (guard)', async () => {
   ui.urls.balanceAddApi = 'https://test.local/api/balance/add';
   ui.userLogin = '';
   let fetchCalls = 0;
-  globalThis.fetch = (async () => { fetchCalls++; return new Response(''); }) as typeof fetch;
+  globalThis.fetch = (async () => { fetchCalls++; return new Response(''); }) as unknown as typeof fetch;
   const r = await submitPay();
   expect(fetchCalls).toBe(0);
   expect(r).toBeNull();
@@ -268,10 +268,10 @@ test('submitPay omits email key from body when email empty/undefined', async () 
   ui.amount = 100; ui.urls.balanceAddApi = 'https://h.local/api/balance/add'; ui.userLogin = 'u';
   ui.methodId = 'paypalych-sbp';
   let capturedBody: string = '';
-  globalThis.fetch = (async (_url, init) => {
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
     capturedBody = init?.body as string;
     return new Response(JSON.stringify({ data: { redirectUrl: 'https://x' } }));
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
 
   await submitPay(undefined);
   let body = JSON.parse(capturedBody);
@@ -286,10 +286,10 @@ test('submitPay includes email key when truthy string passed', async () => {
   ui.amount = 100; ui.urls.balanceAddApi = 'https://h.local/api/balance/add'; ui.userLogin = 'u';
   ui.methodId = 'paypalych-sbp';
   let capturedBody: string = '';
-  globalThis.fetch = (async (_url, init) => {
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
     capturedBody = init?.body as string;
     return new Response(JSON.stringify({ data: { redirectUrl: 'https://x' } }));
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
 
   await submitPay('test@example.com');
   const body = JSON.parse(capturedBody);
@@ -312,7 +312,7 @@ test('submitPay returns {redirectUrl, uid} from top-level response', async () =>
   globalThis.fetch = (async () => new Response(
     JSON.stringify({ success: true, redirectUrl: 'https://pally.info/transfer/x', uid: UID }),
     { status: 200, headers: { 'content-type': 'application/json' } },
-  )) as typeof fetch;
+  )) as unknown as typeof fetch;
   const res = await submitPay();
   expect(res).toEqual({ redirectUrl: 'https://pally.info/transfer/x', uid: UID });
 });
@@ -324,7 +324,7 @@ test('submitPay reads uid from data wrapper too', async () => {
   globalThis.fetch = (async () => new Response(
     JSON.stringify({ data: { redirectUrl: 'https://pally.info/t/y', uid: UID } }),
     { status: 200, headers: { 'content-type': 'application/json' } },
-  )) as typeof fetch;
+  )) as unknown as typeof fetch;
   const res = await submitPay();
   expect(res?.uid).toBe(UID);
   expect(res?.redirectUrl).toBe('https://pally.info/t/y');
@@ -334,13 +334,13 @@ test('runCalc body sends ui.userCurrency (KZT)', async () => {
   ui.amount = 1000; ui.urls.balanceCalcApi = 'https://h.local/api/balance/calc'; ui.userCurrency = 'KZT';
   ui.methodId = 'paypalych-sbp';
   let capturedBody: string = '';
-  globalThis.fetch = (async (_url, init) => {
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
     capturedBody = init?.body as string;
     return new Response(JSON.stringify({ success: true, data: {
       amount: 220, amountToBalance: 200, amountToBalanceUSD: 2,
       amountToBalanceKZT: 1234, minAmount: 50, maxAmount: 15000,
     }}));
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
   await _runCalcForTest();
   expect(JSON.parse(capturedBody).currency).toBe('KZT');
 });
@@ -349,13 +349,13 @@ test('runCalc body falls back to RUB when ui.userCurrency null (pre-init)', asyn
   ui.amount = 1000; ui.urls.balanceCalcApi = 'https://h.local/api/balance/calc'; ui.userCurrency = null;
   ui.methodId = 'paypalych-sbp';
   let capturedBody: string = '';
-  globalThis.fetch = (async (_url, init) => {
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
     capturedBody = init?.body as string;
     return new Response(JSON.stringify({ success: true, data: {
       amount: 1100, amountToBalance: 1000, amountToBalanceUSD: 13,
       amountToBalanceKZT: 6234, minAmount: 50, maxAmount: 15000,
     }}));
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
   await _runCalcForTest();
   expect(JSON.parse(capturedBody).currency).toBe('RUB');
 });
@@ -365,13 +365,13 @@ test('runCalc body sends ui.userLogin', async () => {
   ui.userLogin = 'alice'; ui.userCurrency = 'RUB';
   ui.methodId = 'paypalych-sbp';
   let capturedBody: string = '';
-  globalThis.fetch = (async (_url, init) => {
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
     capturedBody = init?.body as string;
     return new Response(JSON.stringify({ success: true, data: {
       amount: 1100, amountToBalance: 1000, amountToBalanceUSD: 13,
       amountToBalanceKZT: 6234, minAmount: 50, maxAmount: 15000,
     }}));
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
   await _runCalcForTest();
   expect(JSON.parse(capturedBody).login).toBe('alice');
 });
@@ -390,10 +390,10 @@ test('submitPay body sends ui.userCurrency (USD)', async () => {
   ui.userCurrency = 'USD';
   ui.methodId = 'paypalych-sbp';
   let capturedBody: string = '';
-  globalThis.fetch = (async (_url, init) => {
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
     capturedBody = init?.body as string;
     return new Response(JSON.stringify({ data: { redirectUrl: 'https://x' } }));
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
   await submitPay(undefined);
   expect(JSON.parse(capturedBody).currency).toBe('USD');
 });
@@ -411,7 +411,7 @@ test('submitPay sends booster headers + 3 version headers, no is_booster in body
     return Promise.resolve(new Response(JSON.stringify({
       data: { redirectUrl: 'https://pay.example/abc' },
     }), { status: 200 }));
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
 
   const result = await submitPay();
   expect(result).toEqual({ redirectUrl: 'https://pay.example/abc', uid: null });
@@ -444,7 +444,7 @@ test('submitPay forwards email when provided', async () => {
     return Promise.resolve(new Response(JSON.stringify({
       data: { redirectUrl: 'https://pay.example' },
     }), { status: 200 }));
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
 
   await submitPay('user@example.com');
 
@@ -459,7 +459,7 @@ test('submitPay: success:false @ HTTP 400 sets ui.payError to backend message, r
   const MSG = 'Пополнение данного аккаунта временно недоступно.';                 // strings-allow-cyrillic
   globalThis.fetch = (async () => new Response(
     JSON.stringify({ success: false, message: MSG }), { status: 400 },
-  )) as typeof fetch;
+  )) as unknown as typeof fetch;
   const r = await submitPay();
   expect(r).toBeNull();
   expect(ui.payError).toBe(MSG);
@@ -471,7 +471,7 @@ test('submitPay: success:false @ HTTP 200 still surfaces the message', async () 
   const MSG = 'Что-то пошло не так';                                              // strings-allow-cyrillic
   globalThis.fetch = (async () => new Response(
     JSON.stringify({ success: false, message: MSG }), { status: 200 },
-  )) as typeof fetch;
+  )) as unknown as typeof fetch;
   const r = await submitPay();
   expect(r).toBeNull();
   expect(ui.payError).toBe(MSG);
@@ -482,7 +482,7 @@ test('submitPay: success:false with empty message falls back to generic', async 
   ui.userLogin = 'u'; ui.methodId = 'paypalych-sbp'; ui.amount = 1000;
   globalThis.fetch = (async () => new Response(
     JSON.stringify({ success: false, message: '' }), { status: 400 },
-  )) as typeof fetch;
+  )) as unknown as typeof fetch;
   await submitPay();
   expect(ui.payError).toBe(LL.checkout.pay_error.generic());
 });
@@ -493,7 +493,7 @@ test('submitPay: success:false wins even if a redirectUrl is present (no navigat
   const MSG = 'Ошибка оплаты';                                                    // strings-allow-cyrillic
   globalThis.fetch = (async () => new Response(
     JSON.stringify({ success: false, message: MSG, redirectUrl: 'https://pally.info/x' }), { status: 200 },
-  )) as typeof fetch;
+  )) as unknown as typeof fetch;
   const r = await submitPay();
   expect(r).toBeNull();
   expect(ui.payError).toBe(MSG);
@@ -502,7 +502,7 @@ test('submitPay: success:false wins even if a redirectUrl is present (no navigat
 test('submitPay: transport throw sets generic payError, returns null', async () => {
   ui.urls.balanceAddApi = 'https://test.local/api/balance/add';
   ui.userLogin = 'u'; ui.methodId = 'paypalych-sbp'; ui.amount = 1000;
-  globalThis.fetch = (async () => { throw new Error('boom'); }) as typeof fetch;
+  globalThis.fetch = (async () => { throw new Error('boom'); }) as unknown as typeof fetch;
   const r = await submitPay();
   expect(r).toBeNull();
   expect(ui.payError).toBe(LL.checkout.pay_error.generic());
@@ -513,7 +513,7 @@ test('submitPay: success leaves payError null', async () => {
   ui.userLogin = 'u'; ui.methodId = 'paypalych-sbp'; ui.amount = 1000;
   globalThis.fetch = (async () => new Response(
     JSON.stringify({ success: true, redirectUrl: 'https://pally.info/x', uid: 'abc' }), { status: 200 },
-  )) as typeof fetch;
+  )) as unknown as typeof fetch;
   const r = await submitPay();
   expect(r).toEqual({ redirectUrl: 'https://pally.info/x', uid: 'abc' });
   expect(ui.payError).toBeNull();

@@ -167,7 +167,7 @@ export async function buildSveltePopup(opts: BuildSveltePopupOptions): Promise<s
           plugins: [SveltePlugin({
             development: !opts.isProd,
             preprocess: sveltePreprocess({ postcss: true }),
-          })],
+          } as Parameters<typeof SveltePlugin>[0])],
         });
       } catch (err) {
         const agg = err as { message?: string; errors?: Array<{ message?: string }> };

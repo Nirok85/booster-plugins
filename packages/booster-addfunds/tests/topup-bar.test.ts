@@ -29,7 +29,7 @@ test('amount mode prefills the input', () => {
 test('submit uses input, falls back to placeholder; numeric filter; Enter', () => {
   const got: number[] = [];
   const bar = buildTopupBar({ heading: 'h', placeholder: '1000', currencySymbol: '₽', logoUrl: '', onSubmit: (a) => got.push(a) });
-  bar.input.value = '12a3'; bar.input.dispatchEvent(new w.Event('input'));
+  bar.input.value = '12a3'; bar.input.dispatchEvent(new (w.Event as unknown as typeof Event)('input'));
   expect(bar.input.value).toBe('123');
   bar.submit.click();
   expect(got.at(-1)).toBe(123);

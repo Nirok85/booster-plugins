@@ -15,7 +15,8 @@ import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { Window } from 'happy-dom';
 import { registerAppPage } from '../src/pages/app';
 import type { KeyItem } from '../src/lib/keys-api';
-import { CACHE_KEY, TTL_MS, type FetchResult } from '../src/lib/catalogue-api';
+import type { KeysTarget } from '../src/lib/keys-target';
+import { CACHE_KEY, TTL_MS, catalogueCacheKey, type FetchResult } from '../src/lib/catalogue-api';
 
 function installDom(): Window {
   const w = new Window({ url: 'https://store.steampowered.com/app/570/' });
@@ -61,7 +62,7 @@ interface PurchaseResult { status: 'ok' | 'email-required' | 'error'; error?: st
 interface WindowTitles { title: string; taskbarTitle: string }
 
 interface TestKeysClient {
-  requestKeys: (appid: number, signal: AbortSignal) => Promise<KeyItem[]>;
+  requestKeys: (target: KeysTarget, signal: AbortSignal) => Promise<KeyItem[]>;
   purchaseKey: (itemId: number, email?: string, titles?: WindowTitles) => Promise<PurchaseResult>;
   dispose(): void;
   purchases: Array<{ itemId: number; email?: string; titles?: WindowTitles }>;
@@ -69,7 +70,7 @@ interface TestKeysClient {
 
 function makeKeysClient(opts: {
   items?: KeyItem[];
-  requestKeys?: (appid: number, signal: AbortSignal) => Promise<KeyItem[]>;
+  requestKeys?: (target: KeysTarget, signal: AbortSignal) => Promise<KeyItem[]>;
   purchaseSeq?: PurchaseResult[];
 } = {}): TestKeysClient {
   const purchases: Array<{ itemId: number; email?: string; titles?: WindowTitles }> = [];
@@ -80,7 +81,8 @@ function makeKeysClient(opts: {
     purchaseKey: async (itemId: number, email?: string, titles?: WindowTitles): Promise<PurchaseResult> => {
       purchases.push({ itemId, email, titles });
       const seq = opts.purchaseSeq;
-      const r = seq ? (seq[Math.min(n, seq.length - 1)] ?? { status: 'ok' }) : { status: 'ok' };
+      const fallback: PurchaseResult = { status: 'ok' };
+      const r: PurchaseResult = seq ? (seq[Math.min(n, seq.length - 1)] ?? fallback) : fallback;
       n++;
       return r;
     },
@@ -250,7 +252,7 @@ describe('registerAppPage', () => {
     const bar = document.getElementById('booster-topup-bar')!;
     expect(bar).not.toBeNull();
     expect(bar.closest('#queueCtn')).toBeNull();
-    const col = document.querySelector('.leftcol.game_description_column')!;
+    const col = document.querySelector('.leftcol.game_description_column') as HTMLElement;
     expect(bar.parentElement).toBe(col);
     expect(col.firstElementChild).toBe(bar);
     expect((bar.querySelector('.booster-topup-input') as HTMLInputElement).value).toBe('7600');
@@ -653,13 +655,15 @@ describe('registerAppPage', () => {
   });
 
   describe('region-games carousel', () => {
+    const RU_DEFAULT_CACHE_KEY = catalogueCacheKey({ country: 'RU', currency: null });
+
     test('.rightcol present + fresh cache → inserts #booster-region-games as the first child of .rightcol', async () => {
       const { sb, pageReg } = makeSbStub();
       registerAppPage(sb, { keysClient: makeKeysClient({ items: [] }) });
       setBody(editionBody);
       const now = Date.now();
-      window.localStorage.setItem(CACHE_KEY, JSON.stringify({
-        items: [{ link: 'https://steambalance.cc/x', cover: 'https://cdn/x.jpg' }],
+      window.localStorage.setItem(RU_DEFAULT_CACHE_KEY, JSON.stringify({
+        items: [{ link: 'https://steambalance.cc/x', cover: 'https://cdn.steambalance.cc/x.jpg' }],
         fetchedAt: now,
         attemptedAt: now,
       }));
@@ -704,18 +708,18 @@ describe('registerAppPage', () => {
         registerAppPage(sb, {
           keysClient: makeKeysClient({ items: [] }),
           now: () => NOW,
-          fetchCatalogue: async () => ({ status: 'ok', items: [{ link: 'https://steambalance.cc/a', cover: 'https://cdn/a.jpg' }] }),
+          fetchCatalogue: async () => ({ status: 'ok', items: [{ link: 'https://steambalance.cc/a', cover: 'https://cdn.steambalance.cc/a.jpg' }] }),
         });
         setBody(editionBody);
-        expect(window.localStorage.getItem(CACHE_KEY)).toBeNull();
+        expect(window.localStorage.getItem(RU_DEFAULT_CACHE_KEY)).toBeNull();
         await reg(pageReg).mount(mountCtx());
         await tick();
         const rightcol = document.querySelector('.rightcol')!;
         const block = document.getElementById('booster-region-games');
         expect(block).not.toBeNull();
         expect(rightcol.firstElementChild).toBe(block);
-        const cached = JSON.parse(window.localStorage.getItem(CACHE_KEY)!);
-        expect(cached).toEqual({ items: [{ link: 'https://steambalance.cc/a', cover: 'https://cdn/a.jpg' }], fetchedAt: NOW, attemptedAt: NOW });
+        const cached = JSON.parse(window.localStorage.getItem(RU_DEFAULT_CACHE_KEY)!);
+        expect(cached).toEqual({ items: [{ link: 'https://steambalance.cc/a', cover: 'https://cdn.steambalance.cc/a.jpg' }], fetchedAt: NOW, attemptedAt: NOW });
       });
 
       // Integration: the page feeds the account region into the carousel fetch.
@@ -728,7 +732,7 @@ describe('registerAppPage', () => {
         registerAppPage(sb, {
           keysClient: makeKeysClient({ items: [] }),
           now: () => 1_700_000_000_000,
-          fetchCatalogue: async (_sb: any, params: any) => { seen = params; return { status: 'ok', items: [{ link: 'https://steambalance.cc/a', cover: 'https://cdn/a.jpg' }] }; },
+          fetchCatalogue: async (_sb: any, params: any) => { seen = params; return { status: 'ok', items: [{ link: 'https://steambalance.cc/a', cover: 'https://cdn.steambalance.cc/a.jpg' }] }; },
         });
         setBody(editionBody);
         await reg(pageReg).mount(mountCtx());
@@ -744,7 +748,7 @@ describe('registerAppPage', () => {
         registerAppPage(sb, {
           keysClient: makeKeysClient({ items: [] }),
           now: () => 1_700_000_000_000,
-          fetchCatalogue: async (_sb: any, params: any) => { seen = params; return { status: 'ok', items: [{ link: 'https://steambalance.cc/a', cover: 'https://cdn/a.jpg' }] }; },
+          fetchCatalogue: async (_sb: any, params: any) => { seen = params; return { status: 'ok', items: [{ link: 'https://steambalance.cc/a', cover: 'https://cdn.steambalance.cc/a.jpg' }] }; },
         });
         fireBus('booster-checkout.user.snapshot', { accountName: 'u', currency: 'kzt', balance: 0 });
         setBody(editionBody);
@@ -758,8 +762,8 @@ describe('registerAppPage', () => {
         const { sb, pageReg } = makeSbStub();
         const NOW = 1_700_000_000_000;
         const STALE = NOW - TTL_MS - 1000;
-        window.localStorage.setItem(CACHE_KEY, JSON.stringify({
-          items: [{ link: 'https://steambalance.cc/x', cover: 'https://cdn/x.jpg' }],
+        window.localStorage.setItem(RU_DEFAULT_CACHE_KEY, JSON.stringify({
+          items: [{ link: 'https://steambalance.cc/x', cover: 'https://cdn.steambalance.cc/x.jpg' }],
           fetchedAt: STALE,
           attemptedAt: STALE,
         }));
@@ -779,7 +783,7 @@ describe('registerAppPage', () => {
         await mountPromise;
         await tick();
         expect(document.getElementById('booster-region-games')).toBeNull();
-        const cached = JSON.parse(window.localStorage.getItem(CACHE_KEY)!);
+        const cached = JSON.parse(window.localStorage.getItem(RU_DEFAULT_CACHE_KEY)!);
         expect(cached).toEqual({ items: [], fetchedAt: NOW, attemptedAt: NOW });
       });
 
@@ -787,8 +791,8 @@ describe('registerAppPage', () => {
         const { sb, pageReg } = makeSbStub();
         const NOW = 1_700_000_000_000;
         const STALE = NOW - TTL_MS - 1000;
-        window.localStorage.setItem(CACHE_KEY, JSON.stringify({
-          items: [{ link: 'https://steambalance.cc/x', cover: 'https://cdn/x.jpg' }],
+        window.localStorage.setItem(RU_DEFAULT_CACHE_KEY, JSON.stringify({
+          items: [{ link: 'https://steambalance.cc/x', cover: 'https://cdn.steambalance.cc/x.jpg' }],
           fetchedAt: STALE,
           attemptedAt: STALE,
         }));
@@ -803,13 +807,13 @@ describe('registerAppPage', () => {
         await tick(); // let the synchronous stale-cache render (insert) run before the fetch settles
         const blockBefore = document.getElementById('booster-region-games');
         expect(blockBefore).not.toBeNull();
-        resolveFetch({ status: 'ok', items: [{ link: 'https://steambalance.cc/y', cover: 'https://cdn/y.jpg' }] });
+        resolveFetch({ status: 'ok', items: [{ link: 'https://steambalance.cc/y', cover: 'https://cdn.steambalance.cc/y.jpg' }] });
         await mountPromise;
         await tick();
         const blockAfter = document.getElementById('booster-region-games');
         expect(blockAfter).toBe(blockBefore); // same node — no rebuild, no animation reset
-        const cached = JSON.parse(window.localStorage.getItem(CACHE_KEY)!);
-        expect(cached).toEqual({ items: [{ link: 'https://steambalance.cc/y', cover: 'https://cdn/y.jpg' }], fetchedAt: NOW, attemptedAt: NOW });
+        const cached = JSON.parse(window.localStorage.getItem(RU_DEFAULT_CACHE_KEY)!);
+        expect(cached).toEqual({ items: [{ link: 'https://steambalance.cc/y', cover: 'https://cdn.steambalance.cc/y.jpg' }], fetchedAt: NOW, attemptedAt: NOW });
       });
     });
 
@@ -821,8 +825,8 @@ describe('registerAppPage', () => {
       sb.steam.getStoreCountry = async () => 'KZ';
       const NOW = 1_700_000_000_000;
       const STALE = NOW - TTL_MS - 1000;
-      window.localStorage.setItem(CACHE_KEY, JSON.stringify({
-        items: [{ link: 'https://steambalance.cc/x', cover: 'https://cdn/x.jpg' }],
+      window.localStorage.setItem(RU_DEFAULT_CACHE_KEY, JSON.stringify({
+        items: [{ link: 'https://steambalance.cc/x', cover: 'https://cdn.steambalance.cc/x.jpg' }],
         fetchedAt: STALE,
         attemptedAt: STALE,
       }));
@@ -830,7 +834,7 @@ describe('registerAppPage', () => {
       registerAppPage(sb, {
         keysClient: makeKeysClient({ items: [] }),
         now: () => NOW,
-        fetchCatalogue: async () => { fetched = true; return { status: 'ok', items: [{ link: 'https://steambalance.cc/a', cover: 'https://cdn/a.jpg' }] }; },
+        fetchCatalogue: async () => { fetched = true; return { status: 'ok', items: [{ link: 'https://steambalance.cc/a', cover: 'https://cdn.steambalance.cc/a.jpg' }] }; },
       });
       setBody(editionBody);
       await reg(pageReg).mount(mountCtx());
@@ -839,6 +843,41 @@ describe('registerAppPage', () => {
       // happy-dom node graph (tens of MB) and stall the run.
       expect(document.querySelectorAll('#booster-region-games').length).toBe(0);
       expect(fetched).toBe(false);
+    });
+
+    test('currency change on snapshot clears old carousel and scopes fetch cleanly', async () => {
+      const { sb, pageReg, fireBus } = makeSbStub();
+      const NOW = 1_700_000_000_000;
+      window.localStorage.setItem(CACHE_KEY, JSON.stringify({
+        items: [{ link: 'https://steambalance.cc/legacy', cover: 'https://cdn.steambalance.cc/legacy.jpg' }],
+        fetchedAt: NOW,
+        attemptedAt: NOW,
+      }));
+      window.localStorage.setItem(catalogueCacheKey({ country: 'RU', currency: 'RUB' }), JSON.stringify({
+        items: [{ link: 'https://steambalance.cc/rub', cover: 'https://cdn.steambalance.cc/rub.jpg' }],
+        fetchedAt: NOW,
+        attemptedAt: NOW,
+      }));
+      const seenParams: Array<{ country?: string | null; currency?: string | null }> = [];
+      registerAppPage(sb, {
+        keysClient: makeKeysClient({ items: [] }),
+        now: () => NOW,
+        fetchCatalogue: async (_sb: any, params: any) => {
+          seenParams.push({ country: params.country, currency: params.currency });
+          return { status: 'empty' };
+        },
+      });
+      fireBus('booster-checkout.user.snapshot', { accountName: 'u', currency: 'RUB', balance: 0 });
+      setBody(editionBody);
+      await reg(pageReg).mount(mountCtx());
+      await tick();
+      expect(document.getElementById('booster-region-games')).not.toBeNull();
+      expect(seenParams).toHaveLength(0);
+
+      fireBus('booster-checkout.user.snapshot', { accountName: 'u', currency: 'KZT', balance: 0 });
+      await tick();
+      expect(seenParams).toEqual([{ country: 'RU', currency: 'KZT' }]);
+      expect(document.getElementById('booster-region-games')).toBeNull();
     });
 
     // Unknown country (signed out, brand-new account before the first capture,
@@ -850,7 +889,7 @@ describe('registerAppPage', () => {
       registerAppPage(sb, {
         keysClient: makeKeysClient({ items: [] }),
         now: () => 1_700_000_000_000,
-        fetchCatalogue: async () => { fetched = true; return { status: 'ok', items: [{ link: 'https://steambalance.cc/a', cover: 'https://cdn/a.jpg' }] }; },
+        fetchCatalogue: async () => { fetched = true; return { status: 'ok', items: [{ link: 'https://steambalance.cc/a', cover: 'https://cdn.steambalance.cc/a.jpg' }] }; },
       });
       setBody(editionBody);
       await reg(pageReg).mount(mountCtx());

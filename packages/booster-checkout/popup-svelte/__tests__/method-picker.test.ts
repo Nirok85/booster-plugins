@@ -9,8 +9,8 @@ import { renderPopup, closeAllPopups } from '../../tests/popup-render-helper';
 
 afterEach(() => { closeAllPopups(); });
 
-const m1 = { type: 'paypalych-sbp',  name: 'СБП',   imageUrl: 'https://x/sbp.svg' };
-const m2 = { type: 'paypalych-card', name: 'Карта', imageUrl: 'https://x/visa.svg', badge: '~0%' };
+const m1 = { type: 'paypalych-sbp',  name: 'СБП',   imageUrl: 'https://cdn.steambalance.cc/sbp.svg' };
+const m2 = { type: 'paypalych-card', name: 'Карта', imageUrl: 'https://cdn.steambalance.cc/visa.svg', badge: '~0%' };
 
 async function seedInit(h: Awaited<ReturnType<typeof renderPopup>>): Promise<void> {
   h.postFromMain({ kind: 'init', login: 'u',
@@ -34,7 +34,7 @@ test('MethodPicker renders methods with name + <img> after BC payment-methods in
   // Selected (first) method's icon visible on trigger.
   const triggerImg = trigger!.querySelector('img');
   expect(triggerImg).not.toBeNull();
-  expect(triggerImg!.getAttribute('src')).toBe('https://x/sbp.svg');
+  expect(triggerImg!.getAttribute('src')).toBe('https://cdn.steambalance.cc/sbp.svg');
   expect(triggerImg!.getAttribute('alt')).toBe('СБП');
 
   // Open the dropdown.
@@ -129,6 +129,6 @@ test('Clicking a menu item changes the selected method', async () => {
   await h.flush();
 
   const triggerImg = h.document.querySelector('.picker .trigger img');
-  expect(triggerImg?.getAttribute('src')).toBe('https://x/visa.svg');
+  expect(triggerImg?.getAttribute('src')).toBe('https://cdn.steambalance.cc/visa.svg');
   expect(triggerImg?.getAttribute('alt')).toBe('Карта');
 });

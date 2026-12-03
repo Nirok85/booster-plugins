@@ -18,7 +18,7 @@ async function seedInit(h: Awaited<ReturnType<typeof renderPopup>>): Promise<voi
                            balanceCalcApi: '', balanceAddApi: '' } });
   h.postFromMain({ kind: 'email', email: 'u@x' });
   h.postFromMain({ kind: 'payment-methods',
-                   methods: [{ type: 'sbp', name: 'СБП', imageUrl: '' }],  // strings-allow-cyrillic
+                   methods: [{ type: 'sbp', name: 'СБП', imageUrl: 'https://cdn.steambalance.cc/sbp.svg' }],  // strings-allow-cyrillic
                    loading: false, error: null });
   await h.flush();
 }
@@ -142,7 +142,7 @@ test('D2: typing in pay-input switches lastEdited back to "pay"', async () => {
   payInput.value = '500';
   payInput.dispatchEvent(new (h.win.Event as unknown as typeof Event)('input', { bubbles: true }));
   await h.flush();
-  expect(ui.lastEdited).toBe('pay');
+  expect<'pay' | 'desired'>(ui.lastEdited).toBe('pay');
   expect(ui.amount).toBe(500);
 });
 
@@ -274,7 +274,7 @@ test('D4: unsupported currency (UAH) renders TotalBox as <span>', async () => {
                    urls: { support: '', popupLogoLink: '',
                            balanceCalcApi: '', balanceAddApi: '' } });
   h.postFromMain({ kind: 'payment-methods',
-                   methods: [{ type: 'sbp', name: 'СБП', imageUrl: '' }],  // strings-allow-cyrillic
+                   methods: [{ type: 'sbp', name: 'СБП', imageUrl: 'https://cdn.steambalance.cc/sbp.svg' }],  // strings-allow-cyrillic
                    loading: false, error: null });
   await h.flush();
   ui.calc = {
@@ -369,7 +369,7 @@ test('D5: cross-mode debounce race — typing in pay-input cancels pending desir
   payInput.value = '500';
   payInput.dispatchEvent(new (h.win.Event as unknown as typeof Event)('input', { bubbles: true }));
   await h.flush();
-  expect(ui.lastEdited).toBe('pay');
+  expect<'pay' | 'desired'>(ui.lastEdited).toBe('pay');
   expect(ui.amount).toBe(500);
 
   // Now try to flush the (cancelled) desired-commit. If the cancel
@@ -394,7 +394,7 @@ test('D6: KZT — min-amount notice (user-screenshot regression)', async () => {
                            balanceCalcApi: '', balanceAddApi: '' } });
   h.postFromMain({ kind: 'email', email: 'u@x' });
   h.postFromMain({ kind: 'payment-methods',
-                   methods: [{ type: 'sbp', name: 'СБП', imageUrl: '' }],  // strings-allow-cyrillic
+                   methods: [{ type: 'sbp', name: 'СБП', imageUrl: 'https://cdn.steambalance.cc/sbp.svg' }],  // strings-allow-cyrillic
                    loading: false, error: null });
   await h.flush();
 

@@ -32,7 +32,7 @@ class InMemoryBC extends EventTarget {
     InMemoryBC.channels.get(this.name)?.delete(this);
   }
 }
-(globalThis as { BroadcastChannel: typeof InMemoryBC }).BroadcastChannel = InMemoryBC;
+(globalThis as unknown as { BroadcastChannel: typeof InMemoryBC }).BroadcastChannel = InMemoryBC;
 
 import {
   initBridge, postSupport, postMenuAction, payAndNavigate, _resetForTest,
@@ -228,7 +228,7 @@ test('spurious empty init does NOT overwrite existing state (defense per spec §
 
 test('init sets window.__SB_BOOSTER_UUID__ from uuid field', () => {
   const prev = (globalThis as { window?: unknown }).window;
-  (globalThis as { window: Record<string, unknown> }).window = {};
+  (globalThis as unknown as { window: Record<string, unknown> }).window = {};
   try {
     postFromOutside({ kind: 'init', login: 'u', uuid: 'test-uuid-x' });
     const w = (globalThis as { window: { __SB_BOOSTER_UUID__?: string } }).window;
@@ -328,7 +328,7 @@ test('init forwards stack versions into window.__SB_BOOSTER_VERSIONS__', () => {
   // Bun's test env has no DOM by default; seed a bare window so the bridge
   // guard sees it.
   const prev = (globalThis as { window?: unknown }).window;
-  (globalThis as { window: Record<string, unknown> }).window = {};
+  (globalThis as unknown as { window: Record<string, unknown> }).window = {};
   try {
     postFromOutside({
       kind: 'init', login: 'u',
@@ -581,7 +581,7 @@ test('hidden envelope: also clears lastEdited and desiredBalance', () => {
   // Steam closes popup → kind:'hidden' → resetTransientUI runs.
   postFromOutside({ kind: 'hidden' });
 
-  expect(ui.lastEdited).toBe('pay');
+  expect<'pay' | 'desired'>(ui.lastEdited).toBe('pay');
   expect(ui.desiredBalance).toBe(0);
 });
 
@@ -611,7 +611,7 @@ test('hidden does NOT kick a calc fetch (popup is hidden, fetch would be wastefu
   postFromOutside({ kind: 'email', email: 'u@example' });
   postFromOutside({
     kind: 'payment-methods',
-    methods: [{ type: 'paypalych-sbp', name: 'СБП', imageUrl: 'http://x/sbp.svg' }],
+    methods: [{ type: 'paypalych-sbp', name: 'СБП', imageUrl: 'https://cdn.steambalance.cc/sbp.svg' }],
     loading: false, error: null,
   });
   // Initial-mount calc fires via applyPaymentMethods's heal handler
@@ -661,7 +661,7 @@ test('hidden cancels a pending debounced calc (no fetch fires post-hide)', async
   ui.userBalance = 1000;
   ui.amount = 1234;
   ui.methodId = 'paypalych-sbp';
-  ui.paymentMethods = [{ type: 'paypalych-sbp', name: 'СБП', imageUrl: 'http://x/sbp.svg' }];
+  ui.paymentMethods = [{ type: 'paypalych-sbp', name: 'СБП', imageUrl: 'https://cdn.steambalance.cc/sbp.svg' }];
 
   scheduleCalc();  // arms a 400ms setTimeout(runCalc)
 
@@ -708,7 +708,7 @@ test('shown message kicks a fresh calc even when amount + methodId did not chang
   postFromOutside({ kind: 'email', email: 'u@example' });
   postFromOutside({
     kind: 'payment-methods',
-    methods: [{ type: 'paypalych-sbp', name: 'СБП', imageUrl: 'http://x/sbp.svg' }],
+    methods: [{ type: 'paypalych-sbp', name: 'СБП', imageUrl: 'https://cdn.steambalance.cc/sbp.svg' }],
     loading: false, error: null,
   });
 
@@ -745,8 +745,8 @@ test('payment-methods inbound updates ui via applyPaymentMethods', () => {
   ui.paymentMethodsLoading = false;
   ui.paymentMethodsError = null;
 
-  const m1: PaymentMethod = { type: 'paypalych-sbp',  name: 'СБП',   imageUrl: 'http://x/sbp.svg' };
-  const m2: PaymentMethod = { type: 'paypalych-card', name: 'Карта', imageUrl: 'http://x/visa.svg' };
+  const m1: PaymentMethod = { type: 'paypalych-sbp',  name: 'СБП',   imageUrl: 'https://cdn.steambalance.cc/sbp.svg' };
+  const m2: PaymentMethod = { type: 'paypalych-card', name: 'Карта', imageUrl: 'https://cdn.steambalance.cc/visa.svg' };
 
   postFromOutside({
     kind: 'payment-methods', methods: [m1, m2],
@@ -770,9 +770,9 @@ test('payment-methods inbound filters malformed items', () => {
   postFromOutside({
     kind: 'payment-methods',
     methods: [
-      { type: 'good', name: 'G', imageUrl: 'http://x/g.svg' },     // valid
+      { type: 'good', name: 'G', imageUrl: 'https://cdn.steambalance.cc/g.svg' },     // valid
       { type: 'b' },                                               // missing name/url
-      { name: 'C', imageUrl: 'http://x/c.svg' },                   // missing type
+      { name: 'C', imageUrl: 'https://cdn.steambalance.cc/c.svg' },                   // missing type
       'not-an-object',                                             // not object
       null,                                                        // null
     ],
@@ -844,7 +844,7 @@ test('shown with prefillAmount seeds ui.amount + sets lastEdited=pay', () => {
   ui.desiredBalance = 999;
   postFromOutside({ kind: 'shown', prefillAmount: 5000 });
   expect(ui.amount).toBe(5000);  // prefill wins over currency default
-  expect(ui.lastEdited).toBe('pay');
+  expect<'pay' | 'desired'>(ui.lastEdited).toBe('pay');
   expect(ui.desiredBalance).toBe(0);
 });
 

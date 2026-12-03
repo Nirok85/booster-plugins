@@ -13,8 +13,8 @@ beforeEach(() => {
 });
 
 const items = [
-  { link: 'https://steambalance.cc/a', cover: 'https://cdn/a.jpg' },
-  { link: 'https://steambalance.cc/b', cover: 'https://cdn/b.jpg' },
+  { link: 'https://steambalance.cc/a', cover: 'https://cdn.steambalance.cc/a.jpg' },
+  { link: 'https://steambalance.cc/b', cover: 'https://shared.fastly.steamstatic.com/b.jpg' },
 ];
 
 test('builds block with title, icon, and anchor cards (duplicated for loop)', () => {
@@ -47,6 +47,17 @@ test('background click fires onBackgroundClick; card click does not', () => {
 test('empty items → returns bare root, no viewport, does not hang', () => {
   const el = buildRegionGamesBlock([], { onBackgroundClick: () => {} });
   expect(el.id).toBe('booster-region-games');
+  expect(el.querySelector('.rg-viewport')).toBeNull();
+  expect(el.querySelectorAll('a.rg-card').length).toBe(0);
+});
+
+test('filters out untrusted/insecure items before rendering DOM cards', () => {
+  const el = buildRegionGamesBlock([
+    { link: 'javascript:alert(1)', cover: 'https://cdn.steambalance.cc/a.jpg' },
+    { link: 'https://evil.example/a', cover: 'https://cdn.steambalance.cc/a.jpg' },
+    { link: 'http://steambalance.cc/a', cover: 'https://cdn.steambalance.cc/a.jpg' },
+    { link: 'https://steambalance.cc/safe', cover: 'https://evil.example/bad.jpg' },
+  ], { onBackgroundClick: () => {} });
   expect(el.querySelector('.rg-viewport')).toBeNull();
   expect(el.querySelectorAll('a.rg-card').length).toBe(0);
 });

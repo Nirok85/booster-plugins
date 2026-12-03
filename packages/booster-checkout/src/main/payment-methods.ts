@@ -15,6 +15,12 @@
 import type { SbApi } from '@steambalance/booster-framework/api-types';
 import { getBoosterHeaders } from './headers';
 import { URLS } from '../urls';
+import {
+  MAX_PAYMENT_METHODS,
+  MAX_URL_LEN,
+  isAllowedPaymentImageUrl,
+  sanitizePaymentMethodEntry,
+} from '../url-allowlist';
 
 // Mirror of PaymentMethod in popup-svelte/lib/state.svelte.ts. The
 // two files can't share a type via import (separate IIFE bundles —
@@ -29,28 +35,47 @@ export interface PaymentMethod {
 }
 
 const CACHE_KEY = 'sb:paymentMethods';
+const MAX_CACHE_BYTES = 256 * 1024;
+const SAFE_REL_IMAGE_PATH_RE = /^[a-z0-9._-]+(?:\/[a-z0-9._-]+)*$/i;
 
-// Resolve image URL — passes through absolute (http[s]://, //) URLs;
-// for filename-only entries, prefixes with the plugin-configured
-// paymentImagesBase (e.g. https://steambalance.cc/assets/images/payments).
-export function buildImageUrl(image: string): string {
-  if (/^https?:\/\//i.test(image) || image.startsWith('//')) return image;
-  return `${URLS.paymentImagesBase}/${image}`;
+// Resolve image URL strictly — only HTTPS URLs on allowlisted hosts
+// (FRONT_ORIGIN / steambalance.cc subdomains) or safe relative filenames
+// resolved against URLS.paymentImagesBase are accepted; http://, //,
+// javascript:, data:, traversal segments, and untrusted hosts yield null.
+export function buildImageUrl(image: string): string | null {
+  if (typeof image !== 'string' || image.length === 0 || image.length > MAX_URL_LEN) {
+    return null;
+  }
+  if (/[\x00-\x1f\x7f\s]/.test(image)) {
+    return null;
+  }
+  if (image.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(image)) {
+    return isAllowedPaymentImageUrl(image) ? image : null;
+  }
+  if (!SAFE_REL_IMAGE_PATH_RE.test(image)) {
+    return null;
+  }
+  if (image.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) {
+    return null;
+  }
+  const resolved = `${URLS.paymentImagesBase}/${image}`;
+  return isAllowedPaymentImageUrl(resolved) ? resolved : null;
 }
 
 export function readCache(): PaymentMethod[] {
   try {
     if (typeof localStorage === 'undefined') return [];
     const raw = localStorage.getItem(CACHE_KEY);
-    if (!raw) return [];
+    if (!raw || raw.length > MAX_CACHE_BYTES) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((x): x is PaymentMethod =>
-      x !== null && typeof x === 'object'
-      && typeof (x as Record<string, unknown>).type === 'string'
-      && ((x as Record<string, unknown>).type as string).length > 0
-      && typeof (x as Record<string, unknown>).name === 'string'
-      && typeof (x as Record<string, unknown>).imageUrl === 'string');
+    const out: PaymentMethod[] = [];
+    for (const item of parsed) {
+      if (out.length >= MAX_PAYMENT_METHODS) break;
+      const clean = sanitizePaymentMethodEntry(item);
+      if (clean) out.push(clean);
+    }
+    return out;
   } catch {
     return [];
   }
@@ -59,7 +84,10 @@ export function readCache(): PaymentMethod[] {
 function writeCache(methods: PaymentMethod[]): void {
   try {
     if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(CACHE_KEY, JSON.stringify(methods));
+    const trimmed = methods.slice(0, MAX_PAYMENT_METHODS);
+    const serialized = JSON.stringify(trimmed);
+    if (serialized.length > MAX_CACHE_BYTES) return;
+    localStorage.setItem(CACHE_KEY, serialized);
   } catch {
     // localStorage quota / disabled — silent failure. Methods remain in
     // memory for this session; next boot will re-fetch.
@@ -87,18 +115,19 @@ export async function fetchPaymentMethods(sb: SbApi): Promise<PaymentMethod[] | 
     const dataArr = obj.data as unknown[];
     const methods: PaymentMethod[] = [];
     for (const raw of dataArr) {
+      if (methods.length >= MAX_PAYMENT_METHODS) break;
       if (raw === null || typeof raw !== 'object') continue;
       const r2 = raw as { type?: unknown; name?: unknown; image?: unknown; badge?: unknown };
-      if (typeof r2.type !== 'string' || !r2.type) continue;
-      if (typeof r2.name !== 'string') continue;
       if (typeof r2.image !== 'string' || !r2.image) continue;
-      const m: PaymentMethod = {
+      const imageUrl = buildImageUrl(r2.image);
+      if (!imageUrl) continue;
+      const clean = sanitizePaymentMethodEntry({
         type: r2.type,
         name: r2.name,
-        imageUrl: buildImageUrl(r2.image),
-      };
-      if (typeof r2.badge === 'string' && r2.badge) m.badge = r2.badge;
-      methods.push(m);
+        imageUrl,
+        badge: r2.badge,
+      });
+      if (clean) methods.push(clean);
     }
     writeCache(methods);
     return methods;

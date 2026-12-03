@@ -11,9 +11,11 @@ import {
   fetchPaymentMethods,
 } from './payment-methods';
 import { getStackVersions } from './headers';
+import { getBoosterHeaders as getMainBoosterHeaders } from './headers';
 import { URLS } from '../urls';
 import { buildOrdersUrl, buildSupportUrl } from './urls-helper';
 import { appendOrderUid, sanitizeStoredUids, isValidUid } from './order-uids';
+import { isAllowedPaymentUrl, randomPaymentNonce } from './payment-security';
 import { readSupportEnvInfo } from './env-info';
 import { wireOrdersEmbed } from './orders-embed';
 import { wireOrdersKeyActivation } from './orders-keys';
@@ -389,58 +391,170 @@ export async function installMain(ctx: PluginContext): Promise<() => void> {
     }
   }
 
-  // popup → main: user clicked "Pay" / "?" → navigate / open support modal.
-  popup.on('message', async (data: unknown) => {
-    const d = data as { kind?: string; url?: unknown } | null;
-    if (d?.kind === 'navigate') {
-      const rawUid = (d as { uid?: unknown }).uid;
-      if (typeof rawUid === 'string') void persistOrderUid(rawUid);
-      const url = (d as { url?: unknown }).url;
-      if (typeof url !== 'string' || !url) return;
+  // popup → main: user clicked "Pay" / "?" → verified main-shell order / support modal.
+  const popupSessionToken = randomPaymentNonce();
+  let activeOpToken: string | null = null;
+  const consumedOpTokens = new Set<string>();
+  let lastAccountName = sb.steam.getCurrentUser()?.accountName ?? '';
 
-      // Reuse path: window already open → atomic URL swap via relay.
-      if (paymentHandle) {
-        try {
-          paymentHandle.setUrl(url);  // throws sync on invalid URL
-        } catch (e) {
-          console.error('[booster-checkout] payment setUrl failed:', e);
-          return;  // не hide — юзер видит popup и может ретраить
-        }
-        popup.hide();
+  async function openValidatedPaymentWindow(url: string): Promise<boolean> {
+    if (!isAllowedPaymentUrl(url)) {
+      ctx.log.warn('rejected untrusted payment redirect URL');
+      return false;
+    }
+
+    // Reuse path: window already open → atomic URL swap via relay.
+    if (paymentHandle) {
+      try {
+        paymentHandle.setUrl(url);  // throws sync on invalid URL
+      } catch (e) {
+        console.error('[booster-checkout] payment setUrl failed:', e);
+        return false;  // не hide — юзер видит popup и может ретраить
+      }
+      popup.hide();
+      return true;
+    }
+
+    if (paymentOpenInFlight) return false;  // double-click race during await
+    paymentOpenInFlight = true;
+    try {
+      const login = sb.steam.getCurrentUser()?.accountName;
+      const reactTitle = login
+        ? LL.checkout.popup.window_title({ login })
+        : LL.checkout.popup.window_title_no_login();
+      const handle = await sb.ui.openExternalWindow({
+        id: WINDOW_PAYMENT,
+        url,
+        title: reactTitle,
+        taskbarTitle: LL.checkout.popup.window_title_no_login(),
+      });
+      paymentHandle = handle;
+      handle.on('close', () => { paymentHandle = null; });
+      popup.hide();
+      return true;
+    } catch (e) {
+      console.error('[booster-checkout] openExternalWindow payment failed:', e);
+      return false;
+    } finally {
+      paymentOpenInFlight = false;
+    }
+  }
+
+  popup.on('message', async (data: unknown) => {
+    const d = data as { kind?: string } | null;
+    if (d?.kind === 'navigate') {
+      // Unverified popup-supplied URL/UID navigation is no longer accepted.
+      // Orders must originate from main shell's pay-submit -> sb.net.fetch flow.
+      ctx.log.warn('ignored unverified popup navigate payload');
+      return;
+    } else if (d?.kind === 'pay-submit') {
+      const m = d as {
+        sessionToken?: unknown;
+        opToken?: unknown;
+        amount?: unknown;
+        desiredBalance?: unknown;
+        lastEdited?: unknown;
+        payment?: unknown;
+      };
+      const opTok = typeof m.opToken === 'string' ? m.opToken : '';
+      const replyFail = (message?: string) => {
+        popup.postMessage({
+          kind: 'pay-result',
+          opToken: opTok || undefined,
+          ok: false,
+          message: message || LL.checkout.pay_error.generic(),
+        });
+      };
+
+      if (typeof m.sessionToken !== 'string' || m.sessionToken !== popupSessionToken) {
+        ctx.log.warn('pay-submit rejected: sessionToken mismatch');
+        replyFail();
+        return;
+      }
+      if (!opTok || opTok !== activeOpToken || consumedOpTokens.has(opTok)) {
+        ctx.log.warn('pay-submit rejected: missing or replayed opToken');
+        replyFail();
+        return;
+      }
+      // Single-use token consumed synchronously before any async await.
+      consumedOpTokens.add(opTok);
+      activeOpToken = null;
+      if (consumedOpTokens.size > 128) {
+        const oldest = consumedOpTokens.values().next().value;
+        if (oldest !== undefined) consumedOpTokens.delete(oldest);
+      }
+
+      const amount = typeof m.amount === 'number' && Number.isFinite(m.amount) && m.amount > 0 ? m.amount : 0;
+      const payment = typeof m.payment === 'string' && m.payment.length > 0 && m.payment.length <= 64 ? m.payment : '';
+      if (!amount || !payment) {
+        replyFail();
         return;
       }
 
-      if (paymentOpenInFlight) return;  // double-click race during await
-      paymentOpenInFlight = true;
+      const user = sb.steam.getCurrentUser();
+      const login = user?.accountName ?? '';
+      let steamEmail = '';
+      if (user) {
+        try { steamEmail = (await user.email()) ?? ''; } catch { steamEmail = ''; }
+      }
+      const currency = user?.currency ?? storeCurrencyFallback.get() ?? 'RUB';
+      const lastEdited = m.lastEdited === 'desired' ? 'desired' : 'pay';
+      const desiredBalance =
+        typeof m.desiredBalance === 'number' && Number.isFinite(m.desiredBalance) && m.desiredBalance > 0
+          ? m.desiredBalance
+          : 0;
+
+      const reqBody: Record<string, unknown> = {
+        login,
+        amount,
+        payment,
+        ...(lastEdited === 'desired' && desiredBalance > 0 ? { steamCurrency: currency, amountSteam: desiredBalance } : {}),
+        ...(steamEmail ? { email: steamEmail } : {}),
+      };
+
       try {
-        // React TitleBar внутри окна — персонализированный заголовок с
-        // login'ом для ясности "это пополнение моего аккаунта". Windows
-        // taskbar — обобщённый, чтобы не светить login в системной панели
-        // задач (это видят все, кому виден экран). taskbarTitle опускается
-        // если login ещё не загрузился — тогда оба места fallback'ят на
-        // "Пополнение аккаунта" (см. behavior matrix taskbarTitle=undefined
-        // → fallback на title).
-        const login = sb.steam.getCurrentUser()?.accountName;
-        const reactTitle = login
-          ? LL.checkout.popup.window_title({ login })
-          : LL.checkout.popup.window_title_no_login();
-        const handle = await sb.ui.openExternalWindow({
-          id: WINDOW_PAYMENT,
-          url,
-          title: reactTitle,
-          taskbarTitle: LL.checkout.popup.window_title_no_login(),
+        const res = await sb.net.fetch(URLS.balanceAddApi, {
+          method: 'POST',
+          headers: {
+            ...getMainBoosterHeaders(sb),
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(reqBody),
         });
-        paymentHandle = handle;
-        handle.on('close', () => { paymentHandle = null; });
-        // popup.hide AFTER openExternalWindow resolves — same ordering
-        // rationale as the support branch below: hiding earlier triggers a
-        // popup-blur race that closes the popup before the payment window
-        // is up.
-        popup.hide();
-      } catch (e) {
-        console.error('[booster-checkout] openExternalWindow payment failed:', e);
-      } finally {
-        paymentOpenInFlight = false;
+        const respBody = await res.json().catch(() => null) as {
+          success?: boolean;
+          message?: unknown;
+          data?: { redirectUrl?: unknown; uid?: unknown };
+          redirectUrl?: unknown;
+          uid?: unknown;
+        } | null;
+
+        if (!res.ok || (respBody && respBody.success === false)) {
+          const msg = typeof respBody?.message === 'string' && respBody.message
+            ? respBody.message
+            : LL.checkout.pay_error.generic();
+          replyFail(msg);
+          return;
+        }
+
+        const rawUid = respBody?.data?.uid ?? respBody?.uid;
+        if (typeof rawUid === 'string' && isValidUid(rawUid)) {
+          void persistOrderUid(rawUid);
+        }
+
+        const redirectUrl = respBody?.data?.redirectUrl ?? respBody?.redirectUrl;
+        if (typeof redirectUrl !== 'string' || !redirectUrl) {
+          popup.postMessage({ kind: 'pay-result', opToken: opTok, ok: true });
+          return;
+        }
+        const opened = await openValidatedPaymentWindow(redirectUrl);
+        if (!opened) {
+          replyFail(LL.checkout.pay_error.generic());
+          return;
+        }
+        popup.postMessage({ kind: 'pay-result', opToken: opTok, ok: true });
+      } catch {
+        replyFail(LL.checkout.pay_error.generic());
       }
     } else if (d?.kind === 'refresh-payment-methods') {
       // Popup's "Обновить" button on the error screen. Idempotent: a
@@ -596,6 +710,8 @@ export async function installMain(ctx: PluginContext): Promise<() => void> {
       // below) so its pay gate releases even if no uuid was obtainable — a
       // missing SetupId must never block payment.
       uuidResolved,
+      sessionToken: popupSessionToken,
+      supportsMainPay: true,
     });
   }
 
@@ -657,6 +773,10 @@ export async function installMain(ctx: PluginContext): Promise<() => void> {
   // Re-seed on every snapshot diff (account switch, balance update).
   const unsubUserChange = sb.steam.onUserChange((user) => {
     if (!user) return;
+    if (user.accountName !== lastAccountName) {
+      lastAccountName = user.accountName;
+      activeOpToken = null;
+    }
     sendInitCore();
     void sendInitEmail();
     // Cross-target broadcast — store-page subscribers update their
@@ -691,23 +811,14 @@ export async function installMain(ctx: PluginContext): Promise<() => void> {
     // had with the unconditional resetTransientUI() that 'shown' runs.
     const prefillAmount = pendingPrefillAmount;
     pendingPrefillAmount = null;
-    popup.postMessage({ kind: 'shown', prefillAmount });
-    // Re-emit current payment-methods snapshot + kick a fresh fetch
-    // (idempotent if one is in flight). Lets the popup observe any
-    // freshly-cached methods on every re-open without waiting for the
-    // network round-trip, then upgrades to live data when it lands.
+    activeOpToken = randomPaymentNonce();
+    popup.postMessage({ kind: 'shown', prefillAmount, opToken: activeOpToken });
     postPaymentMethodsIfPossible();
     void refreshPaymentMethods();
   });
 
-  // The 'hidden' BC message is a redundant signal — the popup-side
-  // bridge has its own document.visibilitychange listener that resets
-  // transient state synchronously on the hidden flip (no IPC lag, beats
-  // CEF's hidden-tab throttling). This BC path is kept as belt-and-
-  // suspenders in case CEF ever drops a visibilitychange event, and
-  // for the test harness which drives 'hidden' via postFromOutside
-  // without flipping real document.visibilityState.
   popup.on('hide', () => {
+    activeOpToken = null;
     popup.postMessage({ kind: 'hidden' });
   });
 

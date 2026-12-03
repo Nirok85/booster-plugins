@@ -7,6 +7,11 @@ on:
       - 'booster-addfunds-v*'
       - 'booster-rateaccount-v*'
 
+env:
+  # Pin booster-framework to an immutable commit SHA on this fork so releases
+  # never silently resolve a floating branch HEAD.
+  FRAMEWORK_REF: 65cdfc1f4e9d5188dd52d20a7b4b3a09a477c7c6
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -19,10 +24,14 @@ jobs:
         with:
           path: booster-plugins
 
-      # Sibling clone booster-framework — public repo, tokenless clone.
-      - name: Sibling clone booster-framework
+      # Sibling checkout of booster-framework pinned to an immutable commit SHA.
+      - name: Sibling clone booster-framework (pinned commit)
         run: |
-          git clone --depth=1 https://github.com/STEAMBALANCE/booster-framework.git booster-framework
+          git init booster-framework
+          git -C booster-framework remote add origin "https://github.com/${{ github.repository_owner }}/booster-framework.git"
+          git -C booster-framework fetch --depth=1 origin "$FRAMEWORK_REF"
+          git -C booster-framework checkout --detach FETCH_HEAD
+          test "$(git -C booster-framework rev-parse HEAD)" = "$FRAMEWORK_REF"
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -53,7 +62,7 @@ jobs:
 
       - name: Install dependencies (booster-framework)
         working-directory: booster-framework
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Generate strings (booster-framework)
         working-directory: booster-framework
@@ -65,11 +74,19 @@ jobs:
 
       - name: Install dependencies (booster-plugins)
         working-directory: booster-plugins
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Generate strings (booster-plugins)
         working-directory: booster-plugins
         run: bun run scripts/gen-strings.ts
+
+      - name: Typecheck (booster-plugins)
+        working-directory: booster-plugins
+        run: bun run typecheck
+
+      - name: Run tests (booster-plugins)
+        working-directory: booster-plugins
+        run: bun run test
 
       - name: Build plugin (production)
         working-directory: booster-plugins
@@ -77,12 +94,15 @@ jobs:
           SB_PRODUCTION: '1'
         run: bun run --filter '@booster-plugins/${{ steps.pkg.outputs.name }}' build
 
-      - name: Compute checksum
+      - name: Verify artefacts & compute checksum
         env:
           PKG_NAME: ${{ steps.pkg.outputs.name }}
           VER: ${{ steps.pkg.outputs.ver }}
         run: |
           cd "booster-plugins/packages/${PKG_NAME}/out"
+          test -f "${PKG_NAME}-${VER}.js"
+          test -f "${PKG_NAME}-${VER}.meta.json"
+          rm -f "${PKG_NAME}-${VER}.js.map"
           sha256sum "${PKG_NAME}-${VER}.js" > "${PKG_NAME}-${VER}.js.sha256"
           ls -la
 
@@ -91,7 +111,7 @@ jobs:
         with:
           files: |
             booster-plugins/packages/${{ steps.pkg.outputs.name }}/out/${{ steps.pkg.outputs.name }}-${{ steps.pkg.outputs.ver }}.js
-            booster-plugins/packages/${{ steps.pkg.outputs.name }}/out/${{ steps.pkg.outputs.name }}-${{ steps.pkg.outputs.ver }}.js.map
+            booster-plugins/packages/${{ steps.pkg.outputs.name }}/out/${{ steps.pkg.outputs.name }}-${{ steps.pkg.outputs.ver }}.meta.json
             booster-plugins/packages/${{ steps.pkg.outputs.name }}/out/${{ steps.pkg.outputs.name }}-${{ steps.pkg.outputs.ver }}.js.sha256
           generate_release_notes: true
-          fail_on_unmatched_files: false
+          fail_on_unmatched_files: true

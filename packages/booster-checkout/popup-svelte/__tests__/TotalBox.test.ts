@@ -129,7 +129,7 @@ test('editable=true: input.value equals displayValue', () => {
 });
 
 test('editable=true: typing fires onInput with parsed value', () => {
-  let received: number | null = null;
+  let received = null as number | null;
   const m = mountBox({
     label: 'Итого',
     displayValue: '',
@@ -203,7 +203,7 @@ test('editable=true: focus selects full text; first keystroke replaces it', () =
     onCommit: () => {},
   });
   // mountBox returns {instance, win, saved} — query via m.win.document.
-  const input = m.win.document.querySelector('input.desired-input') as HTMLInputElement;
+  const input = m.win.document.querySelector('input.desired-input') as unknown as HTMLInputElement;
   expect(input).toBeTruthy();
 
   // Focus triggers select-all (Layer 1 of Bug 1 fix).

@@ -14,7 +14,7 @@ function orderNetFetch(orderUids: Array<string | undefined>) {
   let post = 0;
   return (async (_url: string, _init?: { method?: string }) => {
     const uid = orderUids[Math.min(post++, orderUids.length - 1)];
-    return { ok: true, status: 200, headers: {}, json: async () => ({ success: true, data: { redirectUrl: 'https://pay/x', ...(uid !== undefined ? { uid } : {}) } }), text: async () => '' };
+    return { ok: true, status: 200, headers: {}, json: async () => ({ success: true, data: { redirectUrl: 'https://yookassa.ru/checkout/x', ...(uid !== undefined ? { uid } : {}) } }), text: async () => '' };
   }) as any;
 }
 
@@ -101,20 +101,20 @@ describe('installKeysBridge', () => {
 
   test('purchase with steam email → opens payment, ok result', async () => {
     const bus = makeBus();
-    const order = { success: true, data: { redirectUrl: 'https://pay/x', uid: 'u' } };
+    const order = { success: true, data: { redirectUrl: 'https://yookassa.ru/checkout/x', uid: 'u' } };
     const netFetch = (async () => ({ ok: true, status: 200, headers: {}, json: async () => order, text: async () => '' })) as any;
     let openedUrl = '';
     installKeysBridge(makeSb(bus, { email: 'a@b.c', netFetch }), { openPayment: async (u) => { openedUrl = u; return true; }, fetchImpl: paymentsFetch });
     bus.publish('booster-addfunds.keys.purchase', { reqId: 'p1', itemId: 7 });
     await new Promise((r) => setTimeout(r, 5));
-    expect(openedUrl).toBe('https://pay/x');
+    expect(openedUrl).toBe('https://yookassa.ru/checkout/x');
     const res = bus.published.find((p) => p.topic === 'booster-checkout.keys.purchase-result');
     expect((res!.data as any)).toMatchObject({ reqId: 'p1', ok: true });
   });
 
   test('purchase sends steam login (accountName) alongside the email in the order body', async () => {
     const bus = makeBus();
-    const order = { success: true, data: { redirectUrl: 'https://pay/x', uid: 'u' } };
+    const order = { success: true, data: { redirectUrl: 'https://yookassa.ru/checkout/x', uid: 'u' } };
     let postBody: any;
     const netFetch = (async (_u: string, init?: { body?: string }) => { postBody = JSON.parse(init!.body as string); return { ok: true, status: 200, headers: {}, json: async () => order, text: async () => '' }; }) as any;
     installKeysBridge(makeSb(bus, { email: 'a@b.c', netFetch }), { openPayment: async () => true, fetchImpl: paymentsFetch });
@@ -128,7 +128,7 @@ describe('installKeysBridge', () => {
     // truthy, email-required is skipped) while getCurrentUser() is still null in the
     // ~100ms snapshot window / post-rollback. Purchase must NOT block — login: ''.
     const bus = makeBus();
-    const order = { success: true, data: { redirectUrl: 'https://pay/x', uid: 'u' } };
+    const order = { success: true, data: { redirectUrl: 'https://yookassa.ru/checkout/x', uid: 'u' } };
     let postBody: any;
     const netFetch = (async (_u: string, init?: { body?: string }) => { postBody = JSON.parse(init!.body as string); return { ok: true, status: 200, headers: {}, json: async () => order, text: async () => '' }; }) as any;
     const sb = { version: '1', bus, steam: { getStoreCountry: async () => undefined, getCurrentUser: () => null }, net: { fetch: netFetch } } as any;
@@ -217,7 +217,7 @@ describe('installKeysBridge', () => {
 
   test('purchase forwards sanitized window titles to openPayment', async () => {
     const bus = makeBus();
-    const order = { success: true, data: { redirectUrl: 'https://pay/x', uid: 'u' } };
+    const order = { success: true, data: { redirectUrl: 'https://yookassa.ru/checkout/x', uid: 'u' } };
     const netFetch = (async () => ({ ok: true, status: 200, headers: {}, json: async () => order, text: async () => '' })) as any;
     let gotTitles: any;
     installKeysBridge(makeSb(bus, { email: 'a@b.c', netFetch }), { openPayment: async (_u, t) => { gotTitles = t; return true; }, fetchImpl: paymentsFetch });
@@ -228,7 +228,7 @@ describe('installKeysBridge', () => {
 
   test('purchase drops forged out-of-range / non-string titles to undefined', async () => {
     const bus = makeBus();
-    const order = { success: true, data: { redirectUrl: 'https://pay/x', uid: 'u' } };
+    const order = { success: true, data: { redirectUrl: 'https://yookassa.ru/checkout/x', uid: 'u' } };
     const netFetch = (async () => ({ ok: true, status: 200, headers: {}, json: async () => order, text: async () => '' })) as any;
     let gotTitles: any;
     installKeysBridge(makeSb(bus, { email: 'a@b.c', netFetch }), { openPayment: async (_u, t) => { gotTitles = t; return true; }, fetchImpl: paymentsFetch });

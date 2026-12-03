@@ -1,5 +1,14 @@
-import { test, expect } from 'bun:test';
-import { fetchCatalogue, decide, TTL_MS, type CacheRecord } from '../src/lib/catalogue-api';
+import { test, expect, beforeEach } from 'bun:test';
+import { Window } from 'happy-dom';
+import {
+  fetchCatalogue, decide, TTL_MS, MAX_CATALOGUE_ITEMS,
+  catalogueCacheKey, readCache, writeCache, type CacheRecord,
+} from '../src/lib/catalogue-api';
+
+beforeEach(() => {
+  const w = new Window({ url: 'https://store.steampowered.com/app/1/' });
+  (globalThis as unknown as { window: Window }).window = w;
+});
 
 function sbWith(reply: any): any {
   return { net: { fetch: async () => reply } };
@@ -20,17 +29,28 @@ test('fetch: all-invalid entries → empty', async () => {
   const r = await fetchCatalogue(sbWith({ ok: true, status: 200, headers: {}, json: async () => JSON.parse(body) }));
   expect(r).toEqual({ status: 'empty' });
 });
-test('fetch: non-http(s) link/cover entries are dropped (defense-in-depth)', async () => {
+test('fetch: non-https or untrusted-host link/cover entries are dropped (defense-in-depth)', async () => {
   const body = JSON.stringify({ success: true, data: [
-    { link: 'javascript:alert(1)', cover: 'https://cdn/a.jpg' },       // bad href → dropped
-    { link: 'https://steambalance.cc/g', cover: 'data:text/html,x' },  // bad cover → dropped
-    { link: 'https://steambalance.cc/ok', cover: 'https://cdn/ok.jpg' }, // valid → kept
+    { link: 'javascript:alert(1)', cover: 'https://cdn.steambalance.cc/a.jpg' },
+    { link: 'http://steambalance.cc/g', cover: 'https://cdn.steambalance.cc/a.jpg' },
+    { link: '//steambalance.cc/g', cover: 'https://cdn.steambalance.cc/a.jpg' },
+    { link: 'https://evil.example/g', cover: 'https://cdn.steambalance.cc/a.jpg' },
+    { link: 'https://steambalance.cc/g', cover: 'data:text/html,x' },
+    { link: 'https://steambalance.cc/g', cover: 'https://evil.example/a.jpg' },
+    { link: 'https://steambalance.cc/ok', cover: 'https://cdn.steambalance.cc/ok.jpg' },
+    { link: 'https://store.steampowered.com/app/570', cover: 'https://shared.fastly.steamstatic.com/ok2.jpg' },
   ] });
   const r = await fetchCatalogue(sbWith({ ok: true, status: 200, headers: {}, json: async () => JSON.parse(body) }));
-  expect(r).toEqual({ status: 'ok', items: [{ link: 'https://steambalance.cc/ok', cover: 'https://cdn/ok.jpg' }] });
+  expect(r).toEqual({
+    status: 'ok',
+    items: [
+      { link: 'https://steambalance.cc/ok', cover: 'https://cdn.steambalance.cc/ok.jpg' },
+      { link: 'https://store.steampowered.com/app/570', cover: 'https://shared.fastly.steamstatic.com/ok2.jpg' },
+    ],
+  });
 });
 test('fetch: only a javascript: link → empty', async () => {
-  const body = JSON.stringify({ success: true, data: [{ link: 'javascript:evil()', cover: 'https://cdn/a.jpg' }] });
+  const body = JSON.stringify({ success: true, data: [{ link: 'javascript:evil()', cover: 'https://cdn.steambalance.cc/a.jpg' }] });
   const r = await fetchCatalogue(sbWith({ ok: true, status: 200, headers: {}, json: async () => JSON.parse(body) }));
   expect(r).toEqual({ status: 'empty' });
 });
@@ -75,7 +95,7 @@ function sbCapture(reply: any): { sb: any; urls: string[] } {
   const urls: string[] = [];
   return { sb: { net: { fetch: async (u: string) => { urls.push(u); return reply; } } }, urls };
 }
-const OK = { ok: true, status: 200, headers: {}, json: async () => ({ success: true, data: [{ link: 'https://steambalance.cc/g', cover: 'https://cdn/x.jpg' }] }) };
+const OK = { ok: true, status: 200, headers: {}, json: async () => ({ success: true, data: [{ link: 'https://steambalance.cc/g', cover: 'https://cdn.steambalance.cc/x.jpg' }] }) };
 
 test('fetch: appends country + currency as query params', async () => {
   const { sb, urls } = sbCapture(OK);
@@ -107,4 +127,36 @@ test('fetch: forwards the abort signal in the fetch init alongside params', asyn
   const r = await fetchCatalogue(sb, { country: 'KZ', currency: 'KZT', signal: ac.signal });
   expect(r.status).toBe('ok');
   expect(inits[0]?.signal).toBe(ac.signal);
+});
+
+test('fetch: caps items at MAX_CATALOGUE_ITEMS (200)', async () => {
+  const many = Array.from({ length: 240 }, (_, i) => ({
+    link: `https://steambalance.cc/g/${i}`,
+    cover: `https://cdn.steambalance.cc/${i}.jpg`,
+  }));
+  const r = await fetchCatalogue(sbWith({ ok: true, status: 200, headers: {}, json: async () => ({ success: true, data: many }) }));
+  expect(r.status).toBe('ok');
+  if (r.status === 'ok') expect(r.items).toHaveLength(MAX_CATALOGUE_ITEMS);
+});
+
+test('cache is keyed by country + currency and validates URLs + caps items on read', () => {
+  writeCache({
+    items: [{ link: 'https://steambalance.cc/rub', cover: 'https://cdn.steambalance.cc/r.jpg' }],
+    fetchedAt: 1000,
+    attemptedAt: 1000,
+  }, { country: 'RU', currency: 'RUB' });
+  expect(readCache({ country: 'RU', currency: 'RUB' })?.items).toHaveLength(1);
+  expect(readCache({ country: 'RU', currency: 'KZT' })).toBeNull();
+  expect(readCache({ country: 'KZ', currency: 'RUB' })).toBeNull();
+
+  // Poisoned localStorage entry: insecure/untrusted entries are dropped; all-bad cache → null
+  window.localStorage.setItem(catalogueCacheKey({ country: 'RU', currency: 'RUB' }), JSON.stringify({
+    items: [
+      { link: 'http://steambalance.cc/bad', cover: 'https://cdn.steambalance.cc/a.jpg' },
+      { link: 'https://evil.example/bad', cover: 'https://cdn.steambalance.cc/a.jpg' },
+    ],
+    fetchedAt: 1000,
+    attemptedAt: 1000,
+  }));
+  expect(readCache({ country: 'RU', currency: 'RUB' })).toBeNull();
 });

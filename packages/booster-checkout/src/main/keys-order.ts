@@ -1,5 +1,7 @@
 import type { SbApi } from '@steambalance/booster-framework/api-types';
 import { URLS } from '../urls';
+import { isAllowedPaymentUrl } from './payment-security';
+import { isValidUid } from './order-uids';
 
 // `message` is a human, server-supplied (RU) string safe to show the user.
 // `error` is a machine code for logs/telemetry — never user-facing.
@@ -19,11 +21,15 @@ export async function postKeysOrder(
     const data = (body.data && typeof body.data === 'object') ? body.data as Record<string, unknown> : {};
     const redirectUrl = (typeof data.redirectUrl === 'string' ? data.redirectUrl : undefined)
       ?? (typeof body.redirectUrl === 'string' ? body.redirectUrl : undefined);
-    const uid = (typeof data.uid === 'string' ? data.uid : undefined)
+    const rawUid = (typeof data.uid === 'string' ? data.uid : undefined)
       ?? (typeof body.uid === 'string' ? body.uid : undefined);
+    const uid = rawUid && isValidUid(rawUid) ? rawUid : undefined;
     if (!r.ok || body.success === false || !redirectUrl) {
       const message = typeof body.message === 'string' && body.message.trim() ? body.message.trim() : undefined;
       return { ok: false, error: `http-${r.status}`, message };
+    }
+    if (!isAllowedPaymentUrl(redirectUrl)) {
+      return { ok: false, error: 'untrusted-payment-url' };
     }
     return { ok: true, redirectUrl, uid };
   } catch (e) {

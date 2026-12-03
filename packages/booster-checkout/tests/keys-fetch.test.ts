@@ -29,7 +29,7 @@ function fakeSb(body: unknown, ok = true) {
 describe('fetchKeys', () => {
   test('parses items, drops malformed, maps fields', async () => {
     const { sb, state } = fakeSb(ALAN);
-    const items = await fetchKeys(sb, { target: { kind: 'app', id: 108710 }, paymentId: 'paypalych-sbp', storeCountry: 'RU' });
+    const items = (await fetchKeys(sb, { target: { kind: 'app', id: 108710 }, paymentId: 'paypalych-sbp', storeCountry: 'RU' }))!;
     expect(items.length).toBe(2);
     expect(items[0]).toEqual({ itemId: 1988, name: 'Alan Wake (global)', isActive: true, regionLabel: 'Global',
       packageId: 13533, packageType: 'package', productType: 'base', price: 129.58, oldPrice: null, discountPercent: 0 });
@@ -77,7 +77,7 @@ describe('fetchKeys', () => {
       { id: 1988, name: 'Alan Wake', is_active: true, is_quick_purchase: false, category_id: null, image: null, app_id: 108710, region_label: 'Global', package: { type: 'package', id: 13533, product_type: 'game' }, steam_price: 82, steam_old_price: 549, steam_discount_percent: 85, steam_discount_end: 1783616400, price: 135.62, old_price: 549, discount_percent: 75 },
     ]}};
     const { sb } = fakeSb(LIVE);
-    const items = await fetchKeys(sb, { target: { kind: 'app', id: 108710 }, paymentId: 'paypalych-sbp', storeCountry: 'RU' });
+    const items = (await fetchKeys(sb, { target: { kind: 'app', id: 108710 }, paymentId: 'paypalych-sbp', storeCountry: 'RU' }))!;
     expect(items.length).toBe(3);
     expect(items[0]).toEqual({ itemId: 1986, name: "Alan Wake Collector’s Edition", isActive: true, regionLabel: 'Global', packageId: 13535, packageType: 'package', productType: 'game', price: 163.59, oldPrice: 699, discountPercent: 77 });
     expect(items[1]).toEqual({ itemId: 1987, name: "Alan Wake’s American Nightmare", isActive: true, regionLabel: 'Global', packageId: 14562, packageType: 'package', productType: 'game', price: 77.13, oldPrice: 350, discountPercent: 78 });
@@ -95,7 +95,7 @@ describe('fetchKeys', () => {
       { id: 2270, name: 'Farming Simulator 25', is_active: true, is_quick_purchase: false, category_id: null, image: null, app_id: 2300320, region_label: 'СНГ', package: { type: 'package', id: 825695, product_type: 'game' }, steam_price: 1950, steam_old_price: null, steam_discount_percent: 0, steam_discount_end: null, price: 1789, old_price: 1950, discount_percent: 8 },
     ]}};
     const { sb } = fakeSb(FS25);
-    const items = await fetchKeys(sb, { target: { kind: 'app', id: 2300320 }, paymentId: 'paypalych-sbp', storeCountry: 'RU' });
+    const items = (await fetchKeys(sb, { target: { kind: 'app', id: 2300320 }, paymentId: 'paypalych-sbp', storeCountry: 'RU' }))!;
     expect(items.map((i) => [i.packageType, i.packageId])).toEqual([
       ['bundle', 42206], ['bundle', 56040], ['package', 825695],
     ]);
@@ -106,7 +106,7 @@ describe('fetchKeys', () => {
       { id: 1, name: 'no type', is_active: true, package: { id: 10, product_type: 'game' }, price: 1, discount_percent: 0 },
       { id: 2, name: 'junk type', is_active: true, package: { type: 'subscription', id: 11, product_type: 'game' }, price: 1, discount_percent: 0 },
     ]}});
-    const items = await fetchKeys(sb, { target: { kind: 'app', id: 1 }, paymentId: 'p' });
+    const items = (await fetchKeys(sb, { target: { kind: 'app', id: 1 }, paymentId: 'p' }))!;
     expect(items.map((i) => i.packageType)).toEqual([null, null]);
   });
 });

@@ -56,6 +56,10 @@ jobs:
         working-directory: booster-plugins
         run: bun run scripts/gen-strings.ts
 
+      - name: Typecheck (workspace-wide)
+        working-directory: booster-plugins
+        run: bun run typecheck
+
       # Tests run per-package so each package's bunfig.toml is picked up
       # (booster-checkout's registers bun-plugin-svelte + happy-dom via its
       # [test] preload — required for the popup-svelte runes tests to

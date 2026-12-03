@@ -68,7 +68,7 @@ test('PayButton.pay rule resolves background to brand green', () => {
   expect(payBtn).not.toBeNull();
 
   const cs = (
-    win as unknown as { getComputedStyle: (e: Element) => CSSStyleDeclaration }
+    win as unknown as { getComputedStyle: (e: unknown) => CSSStyleDeclaration }
   ).getComputedStyle(payBtn!);
   // happy-dom resolves `background: var(--booster-brand-green)` to the underlying
   // `#34a37b` (verified locally). If a future cssnano change collapses the
@@ -89,7 +89,7 @@ test('PayButton.pay rule sets display:block + width:100% (block-level CTA)', () 
     `<style>${stylesCss}</style>` +
     `<button class="pay svelte-${payHash}">test</button>`;
   const cs = (
-    win as unknown as { getComputedStyle: (e: Element) => CSSStyleDeclaration }
+    win as unknown as { getComputedStyle: (e: unknown) => CSSStyleDeclaration }
   ).getComputedStyle(win.document.querySelector('button.pay')!);
   // These two are direct (no var indirection) so even if the var-resolver
   // regresses these stay green — second-line-of-defence for "the rule
@@ -107,7 +107,7 @@ test('Footer rule still emits centred row with safety icon dimensions', () => {
     `<style>${stylesCss}</style>` +
     `<footer class="footer svelte-${footerHash}">x</footer>`;
   const cs = (
-    win as unknown as { getComputedStyle: (e: Element) => CSSStyleDeclaration }
+    win as unknown as { getComputedStyle: (e: unknown) => CSSStyleDeclaration }
   ).getComputedStyle(win.document.querySelector('footer.footer')!);
   expect(cs.display).toBe('flex');
   expect(cs.justifyContent).toBe('center');

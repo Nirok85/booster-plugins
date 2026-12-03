@@ -64,7 +64,7 @@ test('normal body returns when methods load after an error', async () => {
   // Methods arrive — mode switches back to normal body.
   h.postFromMain({
     kind: 'payment-methods',
-    methods: [{ type: 'paypalych-sbp', name: 'СБП', imageUrl: 'http://x/sbp.svg' }],
+    methods: [{ type: 'paypalych-sbp', name: 'СБП', imageUrl: 'https://cdn.steambalance.cc/sbp.svg' }],
     loading: false, error: null,
   });
   await h.flush();
@@ -113,7 +113,7 @@ test('error screen does NOT render while methods are present (stale-while-revali
   await seedInit(h);
   h.postFromMain({
     kind: 'payment-methods',
-    methods: [{ type: 'paypalych-sbp', name: 'СБП', imageUrl: 'http://x/sbp.svg' }],
+    methods: [{ type: 'paypalych-sbp', name: 'СБП', imageUrl: 'https://cdn.steambalance.cc/sbp.svg' }],
     loading: false, error: 'transient',
   });
   await h.flush();

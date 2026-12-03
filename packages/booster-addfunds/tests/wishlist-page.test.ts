@@ -338,7 +338,7 @@ describe('registerWishlistPage — offers', () => {
 
   test('puts the chip under Steam\'s price + cart cluster, in the purchase column', async () => {
     await mountWishlist([ROAD96], { 1466640: [roadKey()] });
-    const col = rowEl(ROAD96).querySelector('._5obTMJByPr0-')!;
+    const col = rowEl(ROAD96).querySelector('._5obTMJByPr0-') as HTMLElement;
     const chip = chipIn(ROAD96)!;
     expect(chip).not.toBeNull();
     expect(chip.parentElement).toBe(col);

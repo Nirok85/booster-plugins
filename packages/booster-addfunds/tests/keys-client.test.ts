@@ -1,5 +1,8 @@
-import { describe, test, expect } from 'bun:test';
+import { test, expect } from 'bun:test';
 import { createKeysClient } from '../src/lib/keys-client';
+import type { KeyItem } from '../src/lib/keys-api';
+
+const k = (itemId: number): KeyItem => ({ itemId } as KeyItem);
 
 function makeBus() {
   const subs = new Map<string, Set<(d: unknown) => void>>();
@@ -19,8 +22,8 @@ test('requestKeys resolves on matching response', async () => {
   await new Promise((r) => setTimeout(r, 5));
   const req = bus.published.find((x) => x.topic === 'booster-addfunds.keys.request');
   expect(req).toBeTruthy();
-  bus.emit('booster-checkout.keys.response', { reqId: req!.data.reqId, appid: 108710, items: [{ itemId: 1 }] });
-  expect(await p).toEqual([{ itemId: 1 }]);
+  bus.emit('booster-checkout.keys.response', { reqId: req!.data.reqId, appid: 108710, items: [k(1)] });
+  expect(await p).toEqual([k(1)]);
   client.dispose();
 });
 
@@ -45,10 +48,10 @@ test('concurrent requestKeys calls each resolve with their own response', async 
   const reqs = bus.published.filter((x) => x.topic === 'booster-addfunds.keys.request');
   const reqA = reqs.find((x) => x.data.appid === 10)!;
   const reqB = reqs.find((x) => x.data.appid === 20)!;
-  bus.emit('booster-checkout.keys.response', { reqId: reqA.data.reqId, appid: 10, items: [{ itemId: 1 }] });
-  bus.emit('booster-checkout.keys.response', { reqId: reqB.data.reqId, appid: 20, items: [{ itemId: 2 }] });
-  expect(await pA).toEqual([{ itemId: 1 }]);
-  expect(await pB).toEqual([{ itemId: 2 }]);
+  bus.emit('booster-checkout.keys.response', { reqId: reqA.data.reqId, appid: 10, items: [k(1)] });
+  bus.emit('booster-checkout.keys.response', { reqId: reqB.data.reqId, appid: 20, items: [k(2)] });
+  expect(await pA).toEqual([k(1)]);
+  expect(await pB).toEqual([k(2)]);
   client.dispose();
 });
 
@@ -108,10 +111,10 @@ test('requestKeys: prefers direct fetch when keysConfig has a paymentId, no bus 
   const bus = makeBus(); const sb = { bus } as any;
   const keysConfig = { get: () => ({ paymentId: 'paypalych-sbp', storeCountry: 'RU' }) };
   let directArgs: any;
-  const fetchKeysDirect = async (_sb: any, args: any) => { directArgs = args; return [{ itemId: 1 }]; };
+  const fetchKeysDirect = async (_sb: any, args: any) => { directArgs = args; return [k(1)]; };
   const client = createKeysClient(sb, { timeoutMs: 500, retryMs: 100, keysConfig, fetchKeysDirect } as any);
   const items = await client.requestKeys({ kind: 'app', id: 1909950 }, new AbortController().signal);
-  expect(items).toEqual([{ itemId: 1 }]);
+  expect(items).toEqual([k(1)]);
   expect(directArgs).toEqual({ target: { kind: 'app', id: 1909950 }, paymentId: 'paypalych-sbp', storeCountry: 'RU' });
   expect(bus.published.some((x) => x.topic === 'booster-addfunds.keys.request')).toBe(false);
   client.dispose();
@@ -139,8 +142,8 @@ test('requestKeys: falls back to the bus when keysConfig has no paymentId yet', 
   const req = bus.published.find((x) => x.topic === 'booster-addfunds.keys.request');
   expect(req).toBeTruthy();
   expect(directCalled).toBe(false);
-  bus.emit('booster-checkout.keys.response', { reqId: req!.data.reqId, appid: 108710, items: [{ itemId: 5 }] });
-  expect(await p).toEqual([{ itemId: 5 }]);
+  bus.emit('booster-checkout.keys.response', { reqId: req!.data.reqId, appid: 108710, items: [k(5)] });
+  expect(await p).toEqual([k(5)]);
   client.dispose();
 });
 
@@ -166,8 +169,8 @@ test('requestKeys: falls back to the bus when the direct fetch throws', async ()
   await new Promise((r) => setTimeout(r, 5));
   const req = bus.published.find((x) => x.topic === 'booster-addfunds.keys.request');
   expect(req).toBeTruthy();
-  bus.emit('booster-checkout.keys.response', { reqId: req!.data.reqId, appid: 108710, items: [{ itemId: 9 }] });
-  expect(await p).toEqual([{ itemId: 9 }]);
+  bus.emit('booster-checkout.keys.response', { reqId: req!.data.reqId, appid: 108710, items: [k(9)] });
+  expect(await p).toEqual([k(9)]);
   client.dispose();
 });
 
@@ -178,8 +181,8 @@ test('requestKeys: with no keysConfig at all (option omitted) behaves exactly li
   await new Promise((r) => setTimeout(r, 5));
   const req = bus.published.find((x) => x.topic === 'booster-addfunds.keys.request');
   expect(req).toBeTruthy();
-  bus.emit('booster-checkout.keys.response', { reqId: req!.data.reqId, appid: 108710, items: [{ itemId: 1 }] });
-  expect(await p).toEqual([{ itemId: 1 }]);
+  bus.emit('booster-checkout.keys.response', { reqId: req!.data.reqId, appid: 108710, items: [k(1)] });
+  expect(await p).toEqual([k(1)]);
   client.dispose();
 });
 
@@ -192,9 +195,9 @@ test('requestKeys: keys.ready re-sends the pending request', async () => {
   bus.emit('booster-checkout.keys.ready', {});
   const after = bus.published.filter((x: any) => x.topic === 'booster-addfunds.keys.request');
   expect(after.length).toBe(before + 1);          // ready triggered a re-send
-  const reqId = after.at(-1).data.reqId;
-  bus.emit('booster-checkout.keys.response', { reqId, appid: 108710, items: [{ itemId: 9 }] });
-  expect(await p).toEqual([{ itemId: 9 }]);
+  const reqId = after.at(-1)!.data.reqId;
+  bus.emit('booster-checkout.keys.response', { reqId, appid: 108710, items: [k(9)] });
+  expect(await p).toEqual([k(9)]);
   client.dispose();
 });
 
@@ -224,8 +227,8 @@ test('requestKeys publishes a sub field on the bus for a sub target', async () =
   const req = bus.published.find((x) => x.topic === 'booster-addfunds.keys.request')!;
   expect(req.data.sub).toBe(1010506);
   expect('appid' in req.data).toBe(false);
-  bus.emit('booster-checkout.keys.response', { reqId: req.data.reqId, sub: 1010506, items: [{ itemId: 3 }] });
-  expect(await p).toEqual([{ itemId: 3 }]);
+  bus.emit('booster-checkout.keys.response', { reqId: req.data.reqId, sub: 1010506, items: [k(3)] });
+  expect(await p).toEqual([k(3)]);
   client.dispose();
 });
 
@@ -237,8 +240,8 @@ test('requestKeys publishes a bundle field on the bus for a bundle target', asyn
   const req = bus.published.find((x) => x.topic === 'booster-addfunds.keys.request')!;
   expect(req.data.bundle).toBe(42206);
   expect('appid' in req.data).toBe(false);
-  bus.emit('booster-checkout.keys.response', { reqId: req.data.reqId, bundle: 42206, items: [{ itemId: 4 }] });
-  expect(await p).toEqual([{ itemId: 4 }]);
+  bus.emit('booster-checkout.keys.response', { reqId: req.data.reqId, bundle: 42206, items: [k(4)] });
+  expect(await p).toEqual([k(4)]);
   client.dispose();
 });
 

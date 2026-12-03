@@ -144,12 +144,20 @@ export function registerAppPage(sb: SbApi, deps: AppPageDeps = {}): void {
       // is known, bounded ~3s on a cold steamId.
       const country = (await sb.steam?.getStoreCountry?.())?.toUpperCase() ?? null;
       if (ctx.signal.aborted || country !== 'RU') return;
-      const now = (deps.now ?? (() => Date.now()))();
-      const cache = readCache();
-      const d = decide(now, cache);
+
+      let activeCurrency = snap.get()?.currency?.toUpperCase() ?? null;
+      let activeGen = 0;
       let teardown: (() => void) | undefined;
-      const insert = (items: Item[]): void => {
-        if (ctx.signal.aborted || document.getElementById('booster-region-games')) return;
+
+      const clearBlock = (): void => {
+        if (teardown) {
+          try { teardown(); } catch { /* detached */ }
+          teardown = undefined;
+        }
+      };
+
+      const insert = (items: Item[], gen: number): void => {
+        if (ctx.signal.aborted || gen !== activeGen || document.getElementById('booster-region-games')) return;
         ensureRegionGamesStyles();
         const block = buildRegionGamesBlock(items, {
           onBackgroundClick: () => { window.location.assign(REGION_GAMES_PROMO_URL); },
@@ -160,28 +168,47 @@ export function registerAppPage(sb: SbApi, deps: AppPageDeps = {}): void {
           document.getElementById('booster-region-games-style')?.remove();
         };
       };
-      if (d.render) insert(d.render);
-      if (d.shouldFetch) {
-        // Region = the store country resolved by the RU gate above; currency
-        // from the user snapshot, upper-cased to the ISO form the backend
-        // contract expects. Currency may be unknown (cold snapshot) —
-        // fetchCatalogue omits it rather than sending it blank.
-        const currency = snap.get()?.currency?.toUpperCase() ?? null;
-        const res = await fetchCatalogue(sb, { country, currency, signal: ctx.signal });
-        if (ctx.signal.aborted) return teardown;
-        if (res.status === 'ok') {
-          writeCache({ items: res.items, fetchedAt: now, attemptedAt: now });
-          if (!teardown) insert(res.items);          // cold: first appearance
-          // already-shown: do NOT rebuild (avoid animation reset) — fresh items apply next mount
-        } else if (res.status === 'empty') {
-          writeCache({ items: [], fetchedAt: now, attemptedAt: now });
-          if (teardown) { teardown(); teardown = undefined; }  // hide-on-empty (client requirement)
-        } else { // error — ALWAYS stamp attemptedAt, even with NO prior cache (I2 backoff):
-          // a cold client during a backend outage must not refetch on every game page.
-          writeCache({ items: cache?.items ?? [], fetchedAt: cache?.fetchedAt ?? 0, attemptedAt: now });
+
+      const loadForCurrency = async (currency: string | null, gen: number): Promise<void> => {
+        const now = (deps.now ?? (() => Date.now()))();
+        const scope = { country, currency };
+        const cache = readCache(scope);
+        const d = decide(now, cache);
+        if (d.render) insert(d.render, gen);
+        if (d.shouldFetch) {
+          const res = await fetchCatalogue(sb, { country, currency, signal: ctx.signal });
+          if (ctx.signal.aborted || gen !== activeGen) return;
+          if (res.status === 'ok') {
+            writeCache({ items: res.items, fetchedAt: now, attemptedAt: now }, scope);
+            if (!teardown) insert(res.items, gen);
+          } else if (res.status === 'empty') {
+            writeCache({ items: [], fetchedAt: now, attemptedAt: now }, scope);
+            clearBlock();
+          } else {
+            writeCache({ items: cache?.items ?? [], fetchedAt: cache?.fetchedAt ?? 0, attemptedAt: now }, scope);
+          }
         }
-      }
-      return teardown;
+      };
+
+      const unsubSnap = snap.subscribe((s) => {
+        if (ctx.signal.aborted) return;
+        const nextCurrency = s?.currency?.toUpperCase() ?? null;
+        if (nextCurrency === activeCurrency) return;
+        activeCurrency = nextCurrency;
+        const nextGen = ++activeGen;
+        clearBlock();
+        void loadForCurrency(nextCurrency, nextGen);
+      });
+      ctx.signal.addEventListener('abort', () => {
+        unsubSnap();
+        clearBlock();
+      }, { once: true });
+
+      await loadForCurrency(activeCurrency, activeGen);
+      return () => {
+        unsubSnap();
+        clearBlock();
+      };
     } catch { return; }   // structurally non-throwing
   }
 

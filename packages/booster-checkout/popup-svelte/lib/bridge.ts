@@ -29,57 +29,115 @@
 
 import { submitPay, scheduleCalc, cancelPendingCalc } from './api';
 import { cancelDesiredCommit } from './desired-debounce';
+import { LL } from '../../src/i18n';
 import {
   ui, applyPaymentMethods, defaultAmountForCurrency,
   type PaymentMethod,
 } from './state.svelte';
+import {
+  MAX_PAYMENT_METHODS,
+  sanitizePaymentMethodEntry,
+} from '../../src/url-allowlist';
 
-// Must match the wire-side popupId emitted by ui.ts after the per-plugin
-// UI wrapper auto-prefixes it (spec H4: <plugin-id>__<user-id>). The
-// install side calls sb.ui.attachPopup({ id: 'sb_topup' }) and the
-// framework's createPluginUi rewrites that to 'booster-checkout__sb_topup'.
-// The popup is booster-checkout's own embedded build, so the prefix is known.
 const POPUP_ID = 'booster-checkout__sb_topup';
 const CHANNEL = 'sb_cmd';
 
 let bc: BroadcastChannel | null = null;
+let activePort: MessagePort | null = null;
+let bridgeWindowListener: ((e: MessageEvent) => void) | null = null;
+let visibilityListener: (() => void) | null = null;
+let queuedOutbound: unknown[] = [];
 let email = '';   // local-only PII (never goes into ui state)
+let sessionToken: string | null = null;
+let opToken: string | null = null;
+let supportsMainPay = false;
+const pendingPayResults = new Map<
+  string,
+  { resolve: (r: { ok: boolean; message?: string }) => void; timer: ReturnType<typeof setTimeout> }
+>();
+
+function postToMain(data: unknown): void {
+  const envelope = { kind: 'popup-message', popupId: POPUP_ID, data };
+  if (activePort) {
+    activePort.postMessage(envelope);
+    return;
+  }
+  if (bc) {
+    bc.postMessage(envelope);
+    return;
+  }
+  if (bridgeWindowListener && queuedOutbound.length < 64) {
+    queuedOutbound.push(envelope);
+  }
+}
 
 export function initBridge(): void {
-  // Idempotent: re-entry would leak the previous channel + its listener
-  // (production never calls this twice — main.ts:18 is the only caller —
-  // but guarding cheaply hardens against future re-init patterns).
-  if (bc) return;
-  bc = new BroadcastChannel(CHANNEL);
-  bc.addEventListener('message', (e) => {
-    const m = e.data;
-    if (!m || typeof m !== 'object') return;
-    if ((m as { popupId?: string }).popupId !== POPUP_ID) return;
-    if ((m as { kind?: string }).kind !== 'popup-postMessage') return;
-    const d = (m as { data?: unknown }).data;
-    if (!d || typeof d !== 'object') return;
-    handleIncoming(d as Record<string, unknown>);
-  });
+  if (bc || bridgeWindowListener || activePort) return;
 
-  // Synchronous local hide-reset: fires the moment CEF flips the
-  // popup's visibilityState to 'hidden' (verified via CDP trace —
-  // Steam's HideWindow propagates to document.visibilityState before
-  // Chromium's hidden-tab throttling kicks in). The 'hidden' BC
-  // round-trip is subject to that throttling and can land in the same
-  // JS tick as the next 'shown' AFTER the popup re-paints with stale
-  // state — that's the user-visible "dropdowns close on their own"
-  // flash. This local listener runs synchronously in the popup's own
-  // event loop, no IPC dependency, so the reset completes before any
-  // re-show paint regardless of how the BC roundtrip is throttled.
-  //
-  // The BC 'hidden' kind is kept as belt-and-suspenders (and so that
-  // cross-realm tests that drive 'hidden' via postMessage still see
-  // the reset effect). Cheap insurance — both paths call the same
-  // idempotent helper.
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') resetTransientUI();
+  const hasWindowMessaging =
+    typeof window !== 'undefined' &&
+    typeof window.addEventListener === 'function' &&
+    typeof window.postMessage === 'function';
+
+  if (typeof BroadcastChannel === 'function') {
+    bc = new BroadcastChannel(CHANNEL);
+    bc.addEventListener('message', (e) => {
+      if (activePort) return;
+      const m = e.data;
+      if (!m || typeof m !== 'object') return;
+      if ((m as { popupId?: string }).popupId !== POPUP_ID) return;
+      if ((m as { kind?: string }).kind !== 'popup-postMessage') return;
+      const d = (m as { data?: unknown }).data;
+      if (!d || typeof d !== 'object') return;
+      handleIncoming(d as Record<string, unknown>);
     });
+  }
+
+  if (hasWindowMessaging) {
+    let expectedOrigin = '*';
+    try {
+      const origin = window.location?.origin;
+      if (origin && origin !== 'null') expectedOrigin = origin;
+    } catch { /* ignore */ }
+
+    const onWindowMessage = (e: MessageEvent) => {
+      const m = e.data as { kind?: unknown; popupId?: unknown } | null;
+      if (!m || typeof m !== 'object') return;
+      if (m.kind === 'sb-popup-bridge' && m.popupId === POPUP_ID) {
+        if (e.source !== undefined && e.source !== null && e.source !== window) return;
+        const port = e.ports?.[0];
+        if (!port || activePort) return;
+        activePort = port;
+        if (bc) {
+          try { bc.close(); } catch { /* ignore */ }
+          bc = null;
+        }
+        port.onmessage = (pe: MessageEvent) => {
+          const pm = pe.data as { kind?: unknown; popupId?: unknown; data?: unknown } | null;
+          if (!pm || typeof pm !== 'object') return;
+          if (pm.popupId !== POPUP_ID || pm.kind !== 'popup-postMessage') return;
+          if (!pm.data || typeof pm.data !== 'object') return;
+          handleIncoming(pm.data as Record<string, unknown>);
+        };
+        try { port.start?.(); } catch { /* ignore */ }
+        const pending = queuedOutbound.splice(0);
+        for (const item of pending) {
+          try { port.postMessage(item); } catch { /* ignore */ }
+        }
+      }
+    };
+    bridgeWindowListener = onWindowMessage;
+    window.addEventListener('message', onWindowMessage);
+    try {
+      window.postMessage({ kind: 'sb-popup-hello', popupId: POPUP_ID }, expectedOrigin);
+    } catch { /* ignore */ }
+  }
+
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    visibilityListener = () => {
+      if (document.visibilityState === 'hidden') resetTransientUI();
+    };
+    document.addEventListener('visibilitychange', visibilityListener);
   }
 }
 
@@ -193,6 +251,12 @@ function handleIncoming(d: Record<string, unknown>): void {
     if ((d as { uuidResolved?: unknown }).uuidResolved === true) {
       ui.uuidReceived = true;
     }
+    if (typeof d.sessionToken === 'string' && d.sessionToken) {
+      sessionToken = d.sessionToken;
+    }
+    if (d.supportsMainPay === true) {
+      supportsMainPay = true;
+    }
     // initSeen — "init message arrived AND key pay-flow fields are set".
     // ui.urls.balanceAddApi is the URL submitPay hits; without it the
     // drain can't fire. Previously gated on ui.host (same semantic — host
@@ -210,16 +274,17 @@ function handleIncoming(d: Record<string, unknown>): void {
       ui.amount = defaultAmountForCurrency(ui.userCurrency);
     }
   } else if (d.kind === 'payment-methods') {
-    // Defensive validation — never trust the wire blindly even on a
-    // same-origin BC. Drop any item that's not a fully-formed
-    // PaymentMethod.
-    const methods = Array.isArray(d.methods)
-      ? (d.methods as unknown[]).filter((x): x is PaymentMethod =>
-          x !== null && typeof x === 'object'
-          && typeof (x as Record<string, unknown>).type === 'string'
-          && typeof (x as Record<string, unknown>).name === 'string'
-          && typeof (x as Record<string, unknown>).imageUrl === 'string')
-      : [];
+    // Defensive validation — never trust the wire blindly. Rejects insecure
+    // URLs, untrusted hosts, oversized strings, and oversized arrays.
+    const methods: PaymentMethod[] = [];
+    if (Array.isArray(d.methods)) {
+      const extraOrigins = ui.urls.popupLogoLink ? [ui.urls.popupLogoLink] : undefined;
+      for (const item of d.methods as unknown[]) {
+        if (methods.length >= MAX_PAYMENT_METHODS) break;
+        const clean = sanitizePaymentMethodEntry(item, extraOrigins);
+        if (clean) methods.push(clean);
+      }
+    }
     applyPaymentMethods(methods);
     ui.paymentMethodsLoading = !!d.loading;
     ui.paymentMethodsError =
@@ -228,16 +293,23 @@ function handleIncoming(d: Record<string, unknown>): void {
     email = (typeof d.email === 'string') ? d.email : '';
     ui.emailReceived = true;
   } else if (d.kind === 'hidden') {
-    // Popup just became hidden (Steam closed it on outside-click, or
-    // the framework's relay called popup.hide() programmatically).
-    // Cross-realm redundant signal — the popup-local visibilitychange
-    // listener in initBridge has typically already run resetTransientUI
-    // synchronously by the time this BC arrives. Kept for the test
-    // harness (which drives 'hidden' via postFromOutside without
-    // actually flipping document.visibilityState) and for defense in
-    // depth in case CEF ever drops a visibilitychange event.
+    opToken = null;
     resetTransientUI();
+  } else if (d.kind === 'pay-result') {
+    const tok = typeof d.opToken === 'string' ? d.opToken : '';
+    const pending = tok ? pendingPayResults.get(tok) : undefined;
+    if (pending) {
+      clearTimeout(pending.timer);
+      pendingPayResults.delete(tok);
+      pending.resolve({
+        ok: d.ok === true,
+        message: typeof d.message === 'string' && d.message ? d.message : undefined,
+      });
+    }
   } else if (d.kind === 'shown') {
+    if (typeof d.opToken === 'string' && d.opToken) {
+      opToken = d.opToken;
+    }
     // Popup just became visible. Race-defence reset: when CEF throttles
     // the popup while hidden, both 'hidden' and 'shown' can arrive in
     // the same JS tick AFTER re-show — meaning the popup's first paint
@@ -302,71 +374,115 @@ function handleIncoming(d: Record<string, unknown>): void {
 }
 
 export function postSupport(): void {
-  if (!bc) return;
-  bc.postMessage({ kind: 'popup-message', popupId: POPUP_ID, data: { kind: 'support' } });
+  postToMain({ kind: 'support' });
 }
 
 export function postOpenDoc(doc: 'terms' | 'privacy' | 'faq'): void {
-  if (!bc) return;
-  bc.postMessage({ kind: 'popup-message', popupId: POPUP_ID, data: { kind: 'open-doc', doc } });
+  postToMain({ kind: 'open-doc', doc });
 }
 
-// Promo «Каталог» button → main shell navigates the MAIN Steam window to the
-// catalog URL (sb.steam.openUrl → MainWindowBrowserManager.LoadURL). The URL
-// itself is owned by the main-shell (URLS.catalog); the popup only signals intent.
 export function postOpenCatalog(): void {
-  if (!bc) return;
-  bc.postMessage({ kind: 'popup-message', popupId: POPUP_ID, data: { kind: 'open-catalog' } });
+  postToMain({ kind: 'open-catalog' });
 }
 
-// PayErrorModal's «FAQ» — тонкий алиас над единым open-doc путём.
 export function postFaq(): void {
   postOpenDoc('faq');
 }
 
 export function postMenuAction(action: 'orders' | 'settings'): void {
-  if (!bc) return;
-  bc.postMessage({ kind: 'popup-message', popupId: POPUP_ID, data: { kind: 'menu-action', action } });
+  postToMain({ kind: 'menu-action', action });
 }
 
-// Popup → main shell: request a fresh /api/payments fetch. The
-// booster-checkout main-shell IIFE listens for this on the popup-message BC
-// and re-runs the fetchPaymentMethods routine.
 export function postRefreshPaymentMethods(): void {
-  if (!bc) return;
-  bc.postMessage({
-    kind: 'popup-message',
-    popupId: POPUP_ID,
-    data: { kind: 'refresh-payment-methods' },
-  });
+  postToMain({ kind: 'refresh-payment-methods' });
 }
 
-// Test seam — resets module-local state (BroadcastChannel + email)
+// Test seam — resets module-local state (transport + tokens + email)
 // so each test starts from a clean slate. Production never calls
 // this; initBridge() is called once at popup mount.
 export function _resetForTest(): void {
   if (bc) bc.close();
   bc = null;
+  if (activePort) {
+    try { activePort.close(); } catch { /* ignore */ }
+    activePort = null;
+  }
+  if (bridgeWindowListener && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+    window.removeEventListener('message', bridgeWindowListener);
+  }
+  bridgeWindowListener = null;
+  if (visibilityListener && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('visibilitychange', visibilityListener);
+  }
+  visibilityListener = null;
+  queuedOutbound = [];
   email = '';
+  sessionToken = null;
+  opToken = null;
+  supportsMainPay = false;
+  for (const pending of pendingPayResults.values()) {
+    clearTimeout(pending.timer);
+    pending.resolve({ ok: false });
+  }
+  pendingPayResults.clear();
 }
 
 export async function payAndNavigate(): Promise<void> {
-  // Gate: never POST /balance/add until init + email + uuid are all ready, so
-  // x-booster-uuid is always present (and non-empty). When not ready, queue —
-  // the handleIncoming drain resumes the pay once the last piece arrives.
   if (!ui.initSeen || !ui.emailReceived || !ui.uuidReceived) {
     ui.pendingPay = true;
     return;
   }
+
+  if (supportsMainPay) {
+    const currentOpToken = opToken;
+    const currentSessionToken = sessionToken;
+    if (!currentOpToken || !currentSessionToken) {
+      ui.payError = LL.checkout.pay_error.generic();
+      return;
+    }
+    opToken = null;
+    ui.paySubmitting = true;
+    ui.payError = null;
+    try {
+      const result = await new Promise<{ ok: boolean; message?: string }>((resolve) => {
+        const timer = setTimeout(() => {
+          if (pendingPayResults.has(currentOpToken)) {
+            pendingPayResults.delete(currentOpToken);
+            resolve({ ok: false, message: LL.checkout.pay_error.generic() });
+          }
+        }, 20_000);
+        pendingPayResults.set(currentOpToken, { resolve, timer });
+        postToMain({
+          kind: 'pay-submit',
+          sessionToken: currentSessionToken,
+          opToken: currentOpToken,
+          amount: ui.amount,
+          desiredBalance: ui.desiredBalance,
+          lastEdited: ui.lastEdited,
+          payment: ui.methodId,
+          steamCurrency: ui.userCurrency,
+        });
+      });
+      if (!result.ok) {
+        ui.payError = result.message || LL.checkout.pay_error.generic();
+      }
+    } finally {
+      ui.paySubmitting = false;
+    }
+    return;
+  }
+
   const res = await submitPay(email || undefined);
-  if (!res || !bc) return;
+  if (!res || (!bc && !activePort && !bridgeWindowListener)) return;
   const { redirectUrl, uid } = res;
-  // uid rides to main even without redirectUrl — order is already created
-  // and must appear in «Мои Заказы». Navigation only when url is present.
   if (!redirectUrl && !uid) return;
-  bc.postMessage({
-    kind: 'popup-message',
-    popupId: POPUP_ID,
-    data: { kind: 'navigate', url: redirectUrl ?? '', uid: uid ?? undefined },
+  const usedOpToken = opToken;
+  opToken = null;
+  postToMain({
+    kind: 'navigate',
+    url: redirectUrl ?? '',
+    uid: uid ?? undefined,
+    ...(sessionToken ? { sessionToken } : {}),
+    ...(usedOpToken ? { opToken: usedOpToken } : {}),
   });
 }

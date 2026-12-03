@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "gen-strings": "bun run scripts/gen-strings.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "bun run --filter '*' build",
     "test": "bun test --cwd packages/booster-checkout && bun test --cwd packages/booster-addfunds && bun test --cwd packages/booster-rateaccount"
   },

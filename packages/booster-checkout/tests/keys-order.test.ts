@@ -23,18 +23,40 @@ function fakeSb(body: unknown, ok = true, status = ok ? 200 : 500) {
 
 describe('postKeysOrder', () => {
   test('success → redirectUrl + uid (nested); POST with JSON content-type', async () => {
-    const { sb, state } = fakeSb({ success: true, data: { redirectUrl: 'https://pay.example/x', uid: 'u1' } });
+    const UID = 'a5273b1e-87b4-435f-95ed-e85995b8951d';
+    const { sb, state } = fakeSb({ success: true, data: { redirectUrl: 'https://yookassa.ru/checkout/x', uid: UID } });
     const r = await postKeysOrder(sb, { paymentId: 'p', itemId: 5, account: 'a@b.c', login: 'tester' });
-    expect(r).toEqual({ ok: true, redirectUrl: 'https://pay.example/x', uid: 'u1' });
+    expect(r).toEqual({ ok: true, redirectUrl: 'https://yookassa.ru/checkout/x', uid: UID });
     expect(state.url).toBe(URLS.steamKeysApi);
     expect(state.init?.method).toBe('POST');
     expect(state.init?.headers).toMatchObject({ 'Content-Type': 'application/json' });
     expect(JSON.parse(state.init!.body as string)).toEqual({ paymentId: 'p', itemId: 5, account: 'a@b.c', login: 'tester' });
   });
   test('top-level redirectUrl also accepted', async () => {
-    const { sb } = fakeSb({ redirectUrl: 'https://x/y' });
+    const { sb } = fakeSb({ redirectUrl: 'https://qr.nspk.ru/y' });
     const r = await postKeysOrder(sb, { paymentId: 'p', itemId: 5, account: 'a@b.c', login: 'tester' });
-    expect(r.ok).toBe(true); expect(r.redirectUrl).toBe('https://x/y');
+    expect(r.ok).toBe(true); expect(r.redirectUrl).toBe('https://qr.nspk.ru/y');
+  });
+  test('untrusted or non-https payment redirectUrl is rejected', async () => {
+    for (const bad of [
+      'https://evil.example/phish',
+      'http://yookassa.ru/checkout/x',
+      'https://user:pass@yookassa.ru/checkout/x',
+      'https://yookassa.ru:8443/checkout/x',
+      'https://127.0.0.1/pay',
+    ]) {
+      const { sb } = fakeSb({ success: true, data: { redirectUrl: bad, uid: 'a5273b1e-87b4-435f-95ed-e85995b8951d' } });
+      const r = await postKeysOrder(sb, { paymentId: 'p', itemId: 5, account: 'a@b.c', login: 'tester' });
+      expect(r.ok).toBe(false);
+      expect(r.error).toBe('untrusted-payment-url');
+    }
+  });
+  test('invalid uid is stripped while trusted payment URL still proceeds', async () => {
+    const { sb } = fakeSb({ success: true, data: { redirectUrl: 'https://pay.steambalance.cc/p', uid: 'bad;uid' } });
+    const r = await postKeysOrder(sb, { paymentId: 'p', itemId: 5, account: 'a@b.c', login: 'tester' });
+    expect(r.ok).toBe(true);
+    expect(r.redirectUrl).toBe('https://pay.steambalance.cc/p');
+    expect(r.uid).toBeUndefined();
   });
   test('success=false → human message in `message`, machine code in `error`', async () => {
     const { sb } = fakeSb({ success: false, message: 'nope' });
