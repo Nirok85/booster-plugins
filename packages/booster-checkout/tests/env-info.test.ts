@@ -121,3 +121,33 @@ test('readOsVersion falls back when UA-CH hangs past the 100 ms timeout', async 
   // the race won (a non-bounded await would hang the test process).
   expect(elapsed).toBeLessThan(250);
 });
+
+const LINUX_STEAM_UA =
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 ' +
+  '(KHTML, like Gecko) Chrome/126.0.6478.183 Valve Steam Client/1778281814 Safari/537.36';
+
+const STEAMOS_UA =
+  'Mozilla/5.0 (X11; SteamOS x86_64) AppleWebKit/537.36 ' +
+  '(KHTML, like Gecko) Chrome/126.0.6478.183 Valve Steam Client/1778281814 Safari/537.36';
+
+test('extractSteamClientVersion & extractOsVersionFromUserAgent support Linux & SteamOS UAs', () => {
+  expect(extractSteamClientVersion(LINUX_STEAM_UA)).toBe('1778281814');
+  expect(extractOsVersionFromUserAgent(LINUX_STEAM_UA)).toBe('linux_x86_64');
+  expect(extractOsVersionFromUserAgent('Mozilla/5.0 (X11; Ubuntu; Linux x86_64) Chrome/126.0')).toBe('linux_x86_64');
+  expect(extractOsVersionFromUserAgent('Mozilla/5.0 (X11; Linux) Chrome/126.0')).toBe('linux');
+  expect(extractOsVersionFromUserAgent(STEAMOS_UA)).toBe('steamos_x86_64');
+});
+
+test('readOsVersion formats Linux UA-CH kernel version and falls back to Linux UA', async () => {
+  const withUach: NavigatorLike = {
+    userAgent: LINUX_STEAM_UA,
+    userAgentData: {
+      platform: 'Linux',
+      getHighEntropyValues: async () => ({ platform: 'Linux', platformVersion: '6.12.0' }),
+    },
+  };
+  expect(await readOsVersion(withUach)).toBe('linux_6.12.0');
+
+  const withoutUach: NavigatorLike = { userAgent: LINUX_STEAM_UA };
+  expect(await readOsVersion(withoutUach)).toBe('linux_x86_64');
+});

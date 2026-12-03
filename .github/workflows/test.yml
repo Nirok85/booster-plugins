@@ -29,6 +29,7 @@ jobs:
       # so no dep rewrite is needed before bun install.
       - name: Sibling clone booster-framework
         run: |
+          git clone --depth=1 "https://github.com/${{ github.repository_owner }}/booster-framework.git" booster-framework || \
           git clone --depth=1 https://github.com/STEAMBALANCE/booster-framework.git booster-framework
 
       - uses: oven-sh/setup-bun@v2

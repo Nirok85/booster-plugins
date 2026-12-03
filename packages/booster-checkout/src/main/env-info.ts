@@ -32,7 +32,8 @@ declare global {
   // UA-CH shape — narrow to what we actually read so a future field
   // doesn't force a header ripple.
   interface NavigatorUAData {
-    getHighEntropyValues(hints: string[]): Promise<{ platformVersion?: string }>;
+    readonly platform?: string;
+    getHighEntropyValues(hints: string[]): Promise<{ platform?: string; platformVersion?: string }>;
   }
   interface Navigator {
     userAgentData?: NavigatorUAData;
@@ -47,6 +48,8 @@ const STEAM_UA_RE = /Valve Steam Client\/([0-9.]+)/;
 // NT major.minor (e.g. "10.0"). Build number is not in the bare UA — UA-CH
 // platformVersion is the only place that surfaces it.
 const WINDOWS_NT_RE = /Windows NT (\d+(?:\.\d+)?)/;
+const LINUX_UA_RE = /\((?:X11|Wayland|Linux)[^)]*(?:\b(SteamOS)\b|\bLinux\b(?:\s+([a-z0-9_.-]+))?)[^)]*\)/i;
+const ARCH_RE = /\b(x86_64|aarch64|arm64|i[36]86)\b/i;
 
 export function extractSteamClientVersion(userAgent: string): string {
   const m = STEAM_UA_RE.exec(userAgent);
@@ -54,8 +57,17 @@ export function extractSteamClientVersion(userAgent: string): string {
 }
 
 export function extractOsVersionFromUserAgent(userAgent: string): string {
-  const m = WINDOWS_NT_RE.exec(userAgent);
-  return m ? m[1]! : '';
+  const win = WINDOWS_NT_RE.exec(userAgent);
+  if (win) return win[1]!;
+
+  const lin = LINUX_UA_RE.exec(userAgent);
+  if (lin) {
+    const isSteamOs = Boolean(lin[1]) || /\bSteamOS\b/i.test(userAgent);
+    const archMatch = lin[2] ?? ARCH_RE.exec(userAgent)?.[1];
+    const arch = archMatch ? `_${archMatch.toLowerCase()}` : '';
+    return `${isSteamOs ? 'steamos' : 'linux'}${arch}`;
+  }
+  return '';
 }
 
 // Minimal navigator surface the resolver depends on. Tests inject a stub;
@@ -77,12 +89,16 @@ export async function readOsVersion(nav: NavigatorLike): Promise<string> {
   if (uad && typeof uad.getHighEntropyValues === 'function') {
     try {
       const hv = await Promise.race([
-        uad.getHighEntropyValues(['platformVersion']),
-        new Promise<{ platformVersion?: string }>((_, reject) =>
+        uad.getHighEntropyValues(['platform', 'platformVersion']),
+        new Promise<{ platform?: string; platformVersion?: string }>((_, reject) =>
           setTimeout(() => reject(new Error('uach-timeout')), UACH_TIMEOUT_MS),
         ),
       ]);
       if (typeof hv.platformVersion === 'string' && hv.platformVersion) {
+        const plat = (hv.platform ?? uad.platform ?? '').trim().toLowerCase();
+        if (plat === 'linux' && !hv.platformVersion.toLowerCase().startsWith('linux')) {
+          return `linux_${hv.platformVersion}`;
+        }
         return hv.platformVersion;
       }
     } catch {

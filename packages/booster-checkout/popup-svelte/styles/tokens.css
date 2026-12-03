@@ -57,7 +57,7 @@
    * the loaded 700. This mirrors Steam's own popups which also only
    * use 400/700 in practice — matching the runtime is more important
    * than literal Figma-weight fidelity. */
-  --booster-font-stack: 'Motiva Sans', Arial, Helvetica, sans-serif;
+  --booster-font-stack: 'Motiva Sans', Arial, Helvetica, 'Liberation Sans', 'Noto Sans', 'DejaVu Sans', sans-serif;
   /* Weight tokens — semantic names so a future "switch all 500 → 700"
    * (or shipping a Medium woff2) is a single-line edit. Match the
    * Figma weights as authored, even where the runtime substitutes
